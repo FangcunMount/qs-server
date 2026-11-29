@@ -2,8 +2,8 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "2e804cc432fa4e87de81419b6e6d84c79f9bafe2",
-    "verified_on": "2026-11-29"
+    "sha": "660c4d59996accbb58a28831aab9598358c1aaf3",
+    "verified_on": "2026-11-30"
   },
   "status_policy": {
     "doc_status": [
@@ -15720,8 +15720,8 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "2e804cc432fa4e87de81419b6e6d84c79f9bafe2",
-        "verified_on": "2026-11-29"
+        "source_sha": "660c4d59996accbb58a28831aab9598358c1aaf3",
+        "verified_on": "2026-11-30"
       },
       "fact_sources": [
         {
@@ -15785,6 +15785,7 @@
         "deployed_sha": null,
         "observed_at": null,
         "limitations": [
+          "2026-11-30 source-only review: both AuthZ shell entrypoints resolve the exact digest reference through the local Docker image store and require the original Git revision label. The previous reviewed source 2e804cc432fa4e87de81419b6e6d84c79f9bafe2 retains its own evidence. Both isolated shell contracts passed.",
           "2026-11-29 covers existing and timestamped M5 deployment names in both isolated shell contracts. Production readback verified the current Compose project and service labels using the original read-only probe. Real subject changes and the action matrix remain separately approved.",
           "2026-11-29 verifies the current main merge preview, shell contracts and three targeted Go packages. The two isolated IAM subjects still require separately approved setup; production matrix actions were not invoked.",
           "2026-11-14 verifies the explicit provisioning shell contract against the current M5 runtime identity, current subject names, the original rollback entrypoint, and post-call drift. Production subject changes remain separately authorized.",
