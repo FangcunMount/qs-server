@@ -27,7 +27,7 @@ fi
 command -v "$DOCKER_BIN" >/dev/null 2>&1 || { echo "Docker command is unavailable: $DOCKER_BIN" >&2; exit 1; }
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || { echo "Python command is unavailable: $PYTHON_BIN" >&2; exit 1; }
 
-m5_api_pattern='^qs-m5-[0-9a-f]{12}-apiserver-[1-9][0-9]*$'
+m5_api_pattern='^qs-m5-([0-9a-f]{12})(-r([0-9]+|[0-9]{8}t[0-9]{6}z))?-apiserver-[1-9][0-9]*$'
 if [ -z "$APISERVER_CONTAINER" ]; then
   running_names="$(run_privileged "$DOCKER_BIN" ps --format '{{.Names}}')"
   while IFS= read -r name; do
@@ -40,7 +40,8 @@ if [ -z "$APISERVER_CONTAINER" ]; then
     fi
   done <<<"$running_names"
 fi
-if ! [[ "$APISERVER_CONTAINER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+if ! [[ "$APISERVER_CONTAINER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] ||
+   [[ "$APISERVER_CONTAINER" == qs-m5-* && ! "$APISERVER_CONTAINER" =~ $m5_api_pattern ]]; then
   echo "No valid named QS apiserver target" >&2
   exit 1
 fi
@@ -80,8 +81,9 @@ if ! [[ "$deployed_sha" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 if [[ "$APISERVER_CONTAINER" =~ $m5_api_pattern ]]; then
-  expected_project="qs-m5-${deployed_sha:0:12}-apiserver"
-  if [[ "${APISERVER_CONTAINER%-*}" != "$expected_project" || "$project" != "$expected_project" ||
+  expected_prefix="${BASH_REMATCH[1]}"
+  expected_project="${APISERVER_CONTAINER%-*}"
+  if [[ "${deployed_sha:0:12}" != "$expected_prefix" || "$project" != "$expected_project" ||
         "$service" != "apiserver-${APISERVER_CONTAINER##*-}" || "$health" != healthy ]]; then
     echo "Named M5 apiserver release identity or health differs" >&2
     exit 1

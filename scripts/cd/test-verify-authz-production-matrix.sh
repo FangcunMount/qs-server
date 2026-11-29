@@ -86,6 +86,21 @@ matrix=(env APISERVER_CONTAINER= PRIVILEGE_RUNNER='' DOCKER_BIN="$FAKE_DOCKER"
 output="$("${matrix[@]}" "$SCRIPT_DIR/verify-authz-production-matrix.sh")"
 printf '%s\n' "$output" | grep -Fq "policy_version=27 sha=$revision"
 
+timestamped=qs-m5-0123456789ab-r20261126t024915z-apiserver-1
+output="$("${matrix[@]}" FAKE_RUNNING_NAMES="$timestamped" "$SCRIPT_DIR/verify-authz-production-matrix.sh")"
+printf '%s\n' "$output" | grep -Fq "policy_version=27 sha=$revision"
+
+for extra in 'FAKE_PROJECT=qs-m5-0123456789ab-apiserver' \
+    'FAKE_REVISION=ffffffffffffffffffffffffffffffffffffffff' \
+    'APISERVER_CONTAINER=qs-m5-0123456789ab-rbad-apiserver-1'; do
+  if "${matrix[@]}" FAKE_RUNNING_NAMES="$timestamped" "$extra" FAKE_AUTHZ_OPERATIONS="$TEST_ROOT/invalid-timestamped" \
+    "$SCRIPT_DIR/verify-authz-production-matrix.sh" >/dev/null 2>&1; then
+    echo "matrix verifier accepted a mismatched timestamped runtime" >&2
+    exit 1
+  fi
+done
+test ! -e "$TEST_ROOT/invalid-timestamped"
+
 for invalid in 'FAKE_RUNNING_NAMES=' 'FAKE_REVISION=' 'FAKE_HEALTH=unhealthy' 'FAKE_PROJECT=wrong' \
   'FAKE_REVISION=ffffffffffffffffffffffffffffffffffffffff' "FAKE_RUNNING_NAMES=qs-apiserver"$'\n'"$current"; do
   if "${matrix[@]}" "$invalid" FAKE_AUTHZ_OPERATIONS="$TEST_ROOT/invalid-operations" \

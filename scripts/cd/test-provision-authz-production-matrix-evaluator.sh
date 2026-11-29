@@ -31,7 +31,7 @@ case "${1:-}" in
       started=2026-11-01T19:48:01Z
     fi
     printf '/%s|%s|%s|%s|true|%s|0|%s|%s|%s\n' "$name" "$container_id" "$image_id" "$image_ref" \
-      "$started" "${FAKE_HEALTH-healthy}" "$project" "$service"
+      "$started" "${FAKE_HEALTH-healthy}" "${FAKE_PROJECT-$project}" "$service"
     ;;
   image)
     [[ "$2" == inspect && "$3" == "$image_id" ]]
@@ -78,6 +78,23 @@ output="$(FAKE_RUNNING_NAMES="$m5" PRIVILEGE_RUNNER='' DOCKER_BIN="$FAKE_DOCKER"
   QS_AUTHZ_MATRIX_PROVISION_CONFIRM=provision-isolated-authz-matrix-subjects-v2 \
   "$SCRIPT_DIR/provision-authz-production-matrix-evaluator.sh")"
 printf '%s\n' "$output" | grep -Fq 'Production AuthZ matrix subjects are ready'
+
+timestamped=qs-m5-0123456789ab-r20261126t024915z-apiserver-1
+provision=(env APISERVER_CONTAINER= FAKE_RUNNING_NAMES="$timestamped" PRIVILEGE_RUNNER='' DOCKER_BIN="$FAKE_DOCKER"
+  FAKE_PROVISION_EVIDENCE="$evidence" QS_AUTHZ_MATRIX_PROVISION_CONFIRM=provision-isolated-authz-matrix-subjects-v2)
+output="$("${provision[@]}" "$SCRIPT_DIR/provision-authz-production-matrix-evaluator.sh")"
+printf '%s\n' "$output" | grep -Fq 'Production AuthZ matrix subjects are ready'
+
+for extra in 'FAKE_PROJECT=qs-m5-0123456789ab-apiserver' \
+    'FAKE_REVISION=ffffffffffffffffffffffffffffffffffffffff' \
+    'APISERVER_CONTAINER=qs-m5-0123456789ab-rbad-apiserver-1'; do
+  if "${provision[@]}" "$extra" FAKE_AUTHZ_OPERATIONS="$TEST_ROOT/invalid-timestamped" \
+    "$SCRIPT_DIR/provision-authz-production-matrix-evaluator.sh" >/dev/null 2>&1; then
+    echo "matrix provisioner accepted a mismatched timestamped runtime" >&2
+    exit 1
+  fi
+done
+test ! -e "$TEST_ROOT/invalid-timestamped"
 
 for evidence_input in "${evidence/operator_v2/evaluator_v2}" \
   "$(python3 -c 'import json,sys; v=json.loads(sys.argv[1]); v["subjects"].append(v["subjects"][0]); print(json.dumps(v, separators=(",", ":")))' "$evidence")"; do
