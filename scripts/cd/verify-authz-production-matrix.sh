@@ -64,6 +64,19 @@ if [[ "$inspected_image" != "$image_id" ]]; then
 fi
 if [[ "$image_ref" == "$image_id" ]]; then
   deployed_sha="$revision"
+elif [[ "$image_ref" == *@* ]]; then
+  if ! [[ "$image_ref" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]]; then
+    echo "Apiserver image digest reference is invalid" >&2
+    exit 1
+  fi
+  # An OCI digest is an image reference. Resolve it locally and take the
+  # source commit from the revision label on that exact running image.
+  if ! digest_image="$(run_privileged "$DOCKER_BIN" image inspect "$image_ref" --format '{{.Id}}')" ||
+     [[ "$digest_image" != "$image_id" ]]; then
+    echo "Apiserver digest does not resolve to the running image" >&2
+    exit 1
+  fi
+  deployed_sha="$revision"
 else
   deployed_sha="${image_ref##*:}"
   if [[ -n "$revision" && "$revision" != '<no value>' && "$revision" != "$deployed_sha" ]]; then
