@@ -263,6 +263,13 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             for later_role, item in roles.items():
                 if later_role != role and later_role not in launch_order:
                     assert not (checkout/'tmp/pids'/f'{item[0]}.pid').exists(), later_role
+            # Reading procfs across nohup's exec can briefly mix the two process images.
+            ownership_deadline = time.monotonic() + 2
+            while not owned_pid(role):
+                if process_observations[role].get('state') in ('zombie', 'missing_process') or time.monotonic() >= ownership_deadline:
+                    receipt['qs_readiness_failure'] = {'role':role, **process_observations[role]}
+                    raise RuntimeError(f'owned {role} process identity did not settle: {process_observations[role]}')
+                time.sleep(.05)
             for _ in range(100):
                 if not owned_pid(role):
                     receipt['qs_readiness_failure'] = {'role':role, **process_observations[role]}
