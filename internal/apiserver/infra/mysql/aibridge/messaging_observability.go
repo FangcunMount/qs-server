@@ -11,10 +11,24 @@ func MessagingSnapshot(ctx context.Context, db *sql.DB) (map[string]float64, err
 	return values, err
 }
 
-// ObserveMessagingSnapshot uses one consistent read-only transaction. A non-nil
-// gap count comes from a successful anchor query. A proven gap blocks all
-// business receipt metrics while allowing the integrity count to be reported.
+// CommandReceiptCoverage counts only commands with a verified committed anchor.
+type CommandReceiptCoverage struct {
+	VerifiedCommands  uint64
+	AwaitingReceipts  uint64
+	UnverifiedAnchors uint64
+}
+
 func ObserveMessagingSnapshot(ctx context.Context, db *sql.DB) (map[string]float64, *uint64, error) {
+	values, coverage, err := ObserveMessagingSnapshotWithCoverage(ctx, db)
+	if coverage == nil {
+		return values, nil, err
+	}
+	return values, &coverage.UnverifiedAnchors, err
+}
+
+// ObserveMessagingSnapshotWithCoverage uses one consistent read-only transaction.
+// Proven gaps suppress the full snapshot but preserve the measured verified subset.
+func ObserveMessagingSnapshotWithCoverage(ctx context.Context, db *sql.DB) (map[string]float64, *CommandReceiptCoverage, error) {
 	if db == nil {
 		return nil, nil, errors.New("MQ observation storage unavailable")
 	}
@@ -23,34 +37,41 @@ func ObserveMessagingSnapshot(ctx context.Context, db *sql.DB) (map[string]float
 		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	values := map[string]float64{}
-	// Current command admission receipts are owned by operations and the exact
-	// committed transaction archive. Retired publication queues are not backlog.
-	var committed, awaiting, held, oldest float64
-	var invalid uint64
+	// Retired publication queues are not backlog. This count is based on the
+	// current operations and their own committed transaction archive.
+	var commands uint64
+	var held, oldest float64
+	var coverage CommandReceiptCoverage
 	err = tx.QueryRowContext(ctx, `SELECT /*+ MAX_EXECUTION_TIME(1000) */
- COUNT(*), COALESCE(SUM(o.decision NOT IN ('accepted','rejected')),0),
- COALESCE(SUM(o.decision='held'),0),
- COALESCE(GREATEST(MAX(CASE WHEN o.decision NOT IN ('accepted','rejected') THEN
- TIMESTAMPDIFF(MICROSECOND,o.created_at,UTC_TIMESTAMP(6)) END),0)/1000000,0),
- COALESCE(SUM(a.message_id IS NULL OR e.execution_key IS NULL OR w.branch_key IS NULL OR e.state<>'committed' OR w.state<>'committed'
- OR w.reference<>a.reference),0)
- FROM ai_messaging_operations o
- LEFT JOIN ai_messaging_archive a ON a.producer='qs-server' AND a.destination='qs-ai'
- AND a.message_id=CAST(o.command_id AS BINARY)
- LEFT JOIN rm_tx_execution e ON e.execution_key=a.execution_key AND e.owner='qs.mysql'
- LEFT JOIN rm_tx_witness w ON w.execution_key=a.execution_key AND w.branch_key=a.branch_key
- WHERE o.retired=FALSE AND o.kind IN (1,2,3,4,5)`).Scan(&committed, &awaiting, &held, &oldest, &invalid)
+ COUNT(*), COALESCE(SUM(anchor_verified),0),
+ COALESCE(SUM(anchor_verified=1 AND decision NOT IN ('accepted','rejected')),0),
+ COALESCE(SUM(decision='held'),0),
+ COALESCE(GREATEST(MAX(CASE WHEN decision NOT IN ('accepted','rejected') THEN
+ TIMESTAMPDIFF(MICROSECOND,created_at,UTC_TIMESTAMP(6)) END),0)/1000000,0)
+ FROM (
+  SELECT o.decision, o.created_at, CASE WHEN a.message_id IS NOT NULL AND e.execution_key IS NOT NULL
+   AND w.branch_key IS NOT NULL AND e.state='committed' AND w.state='committed'
+   AND w.reference=a.reference THEN 1 ELSE 0 END AS anchor_verified
+  FROM ai_messaging_operations o
+  LEFT JOIN ai_messaging_archive a ON a.producer='qs-server' AND a.destination='qs-ai'
+   AND a.message_id=CAST(o.command_id AS BINARY)
+  LEFT JOIN rm_tx_execution e ON e.execution_key=a.execution_key AND e.owner='qs.mysql'
+  LEFT JOIN rm_tx_witness w ON w.execution_key=a.execution_key AND w.branch_key=a.branch_key
+  WHERE o.retired=FALSE AND o.kind IN (1,2,3,4,5)
+ ) command_anchors`).Scan(&commands, &coverage.VerifiedCommands, &coverage.AwaitingReceipts, &held, &oldest)
 	if err != nil {
 		return nil, nil, err
 	}
-	if invalid != 0 {
-		return nil, &invalid, ErrMessagingLedgerIntegrity
+	coverage.UnverifiedAnchors = commands - coverage.VerifiedCommands
+	if coverage.UnverifiedAnchors != 0 {
+		return nil, &coverage, ErrMessagingLedgerIntegrity
 	}
-	values["committed_commands"] = committed
-	values["awaiting_command_receipts"] = awaiting
-	values["held_command_receipts"] = held
-	values["oldest_awaiting_command_receipt_seconds"] = oldest
+	values := map[string]float64{
+		"committed_commands":                      float64(coverage.VerifiedCommands),
+		"awaiting_command_receipts":               float64(coverage.AwaitingReceipts),
+		"held_command_receipts":                   held,
+		"oldest_awaiting_command_receipt_seconds": oldest,
+	}
 	var inboxHeld float64
 	if err = tx.QueryRowContext(ctx, "SELECT /*+ MAX_EXECUTION_TIME(1000) */ COUNT(*) FROM ai_messaging_inbox WHERE outcome='held'").Scan(&inboxHeld); err != nil {
 		return nil, nil, err
@@ -70,5 +91,5 @@ func ObserveMessagingSnapshot(ctx context.Context, db *sql.DB) (map[string]float
 	for kind, value := range technical {
 		values[kind] = value
 	}
-	return values, &invalid, nil
+	return values, &coverage, nil
 }
