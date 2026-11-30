@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 2c1db799f7ab49d8e36f6184df98dca28803633e
+          ref: cff882a3b90aeac61fe1ae2caeb9f514adbaa3a9
           path: qs-source
           persist-credentials: false
       - uses: actions/checkout@v6

@@ -5,7 +5,7 @@ import urllib.error
 import yaml
 
 qs = Path(os.environ['M1_QS_SOURCE']).resolve()
-qs_sha = '2c1db799f7ab49d8e36f6184df98dca28803633e'
+qs_sha = 'cff882a3b90aeac61fe1ae2caeb9f514adbaa3a9'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
 
@@ -195,7 +195,7 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
              MONGO_HOST='127.0.0.1',MONGO_PORT=str(mongo_port),REDIS_HOST='127.0.0.1',REDIS_PORT=str(redis_port),
              REDIS_USERNAME='default',REDIS_PASSWORD=redis_password,CHECK_TIMEOUT='5')
     args=['make','ENV=dev','APISERVER_CONFIG='+str(configs['api']),'COLLECTION_CONFIG='+str(configs['collection']),
-          'WORKER_CONFIG='+str(configs['worker']),f'APISERVER_PORT={api_http}',f'COLLECTION_PORT={collection_http}']
+          'WORKER_CONFIG='+str(configs['worker']),f'APISERVER_PORT={api_http}',f'COLLECTION_PORT={collection_http}',f'WORKER_PORT={worker_http}']
     roles={'api':('apiserver','qs-apiserver',api_http,'/readyz'),
            'collection':('collection','collection-server',collection_http,'/readyz'),
            'worker':('worker','qs-worker',worker_http,'/readyz')}
@@ -240,7 +240,7 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
     try:
         rejected = 'm1-fixture-invalid-redis-credential'
         start_check = time.monotonic()
-        error = subprocess.run(args+['quick-start'],cwd=checkout, env={**env,'REDIS_PASSWORD':rejected},
+        error = subprocess.run(args+['-j4','quick-start'],cwd=checkout, env={**env,'REDIS_PASSWORD':rejected},
                                text=True,capture_output=True, timeout=30)
         out = error.stdout + error.stderr
         assert error.returncode != 0 and 'Redis Cache' in out and '连接失败' in out
@@ -249,10 +249,10 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
         assert not any((checkout/'bin'/item[1]).exists() for item in roles.values())
         assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
         (receipt_dir/'qs-invalid-redis-quick-start.log').write_text(out)
-        receipt['invalid_redis_rejected'] = dict(exit=error.returncode, seconds=round(time.monotonic()-start_check,2),
+        receipt['invalid_redis_rejected'] = dict(make_jobs=4,exit=error.returncode, seconds=round(time.monotonic()-start_check,2),
                                                   no_binaries_produced=True, no_process_started=True,
                                                   no_secret_in_output=True)
-        log_run('qs-quick-start',args+['quick-start'],checkout,env,timeout=700)
+        log_run('qs-quick-start',args+['-j4','quick-start'],checkout,env,timeout=700)
         receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
         ready={}
         receipt['qs_ready']=ready
