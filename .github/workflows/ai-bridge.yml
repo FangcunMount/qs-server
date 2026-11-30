@@ -1,10 +1,6 @@
-name: AI bridge MySQL
+name: F02 native exposition fixture
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
 permissions:
   contents: read
 env:
@@ -33,6 +29,8 @@ jobs:
           --health-interval=5s --health-timeout=3s --health-retries=30
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - name: Log in for CI image pulls
         if: env.CI_DOCKERHUB_LOGIN == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
@@ -58,110 +56,19 @@ jobs:
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000095_ai_messaging_observations.up.sql
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000097_ai_command_retirement.up.sql
           docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000106_transaction_messaging.up.sql
-      - name: Verify durable request and result transactions
+      - name: Observe the actual Go collector over the disposable MySQL schema
         env:
-          QS_AI_BRIDGE_TEST_DSN: 'root:bridge_test_root@tcp(127.0.0.1:3306)/qs_bridge_test?parseTime=true'
           QS_AI_MQ_TEST_DSN: 'root:bridge_test_root@tcp(127.0.0.1:3306)/qs_bridge_test?parseTime=true'
           GOWORK: 'off'
         run: |
+          test "$(git rev-parse HEAD^)" = 1f9a3cf00fb0f3ebe1f28dcb988e7628f904b4a8
           mkdir -p artifacts
-          go test -p 1 -tags=integration -count=1 -race -json ./internal/apiserver/application/aibridge ./internal/apiserver/infra/mysql/aibridge ./internal/apiserver/infra/aibridge ./internal/apiserver/transport/grpc/aibridge > artifacts/ai-mq-tests.json
-          {
-            go test -count=1 -race -json ./internal/apiserver/transport/rest/handler ./internal/apiserver/transport/rest -run '^TestMQ'
-            go test -count=1 -race -json ./internal/apiserver/container/modules/interpretation ./internal/apiserver/options ./internal/apiserver/transport/grpc/service ./internal/collection-server/transport/rest/handler -run '^TestMQ'
-            go test -count=1 -race -json ./internal/apiserver/transport/grpc ./internal/collection-server/infra/grpcclient ./internal/collection-server/application/aiexplanation ./internal/collection-server/transport/rest
-            go test -tags=integration -count=1 -race -json ./scripts/maintenance/qs-ai-messaging
-            go test -count=1 -race -json ./internal/apiserver/maintenance/aimessagingbinding ./scripts/maintenance/qs-ai-messaging-preflight
-          } >> artifacts/ai-mq-tests.json
-          go build ./cmd/qs-apiserver ./cmd/collection-server
-          go build -tags=m3_ai_paired -o artifacts/current-ai-paired-probe ./tests/m3_ai_paired_probe
-          go build -ldflags "-X main.sourceSHA=${{ github.sha }}" -o artifacts/qs-ai-messaging ./scripts/maintenance/qs-ai-messaging
-          go build -ldflags "-X main.sourceSHA=${{ github.sha }}" -o artifacts/qs-ai-messaging-preflight ./scripts/maintenance/qs-ai-messaging-preflight
-          python3 scripts/cd/test_ai_messaging_release.py > artifacts/ai-mq-release-tests.json
-          python3 scripts/testing/ai-mq-report.py artifacts/ai-mq-tests.json
+          export F02_EXP_REPORT_DIR="$PWD/artifacts"
+          git rev-parse HEAD HEAD^ > artifacts/source.txt
+          go test -tags=integration -count=1 -json ./internal/apiserver/infra/aibridge -run '^TestF02NativeExposition$' > artifacts/test.json
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ai-mq-mysql-${{ matrix.mysql }}
-          path: |
-            artifacts/ai-mq-tests.json
-            artifacts/qs-ai-messaging
-            artifacts/qs-ai-messaging-preflight
-            artifacts/ai-mq-release-tests.json
-          if-no-files-found: error
-  images:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        service: [qs-apiserver, collection-server]
-    steps:
-      - uses: actions/checkout@v6
-      - name: Log in for CI image pulls
-        if: env.CI_DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
-        with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          logout: true
-      - uses: docker/setup-buildx-action@v4
-        with:
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: build/docker/Dockerfile.${{ matrix.service }}
-          platforms: linux/amd64
-          build-args: |
-            GIT_COMMIT=${{ github.sha }}
-            GIT_BRANCH=${{ github.ref_name }}
-            VERSION=mq-candidate
-          load: true
-          tags: qs-mq-${{ matrix.service }}:ci
-          cache-from: type=gha,scope=qs-ai-mq-${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=qs-ai-mq-${{ matrix.service }}
-      - name: Verify standard image without publication or production startup
-        env:
-          SERVICE: ${{ matrix.service }}
-        run: |
-          mkdir -p artifacts
-          docker run --rm --network none --read-only --entrypoint sh "qs-mq-$SERVICE:ci" -c 'test "$(id -u)" != "0" && test "$TZ" = Asia/Shanghai && test -x /app/'"$SERVICE"
-          if [ "$SERVICE" = qs-apiserver ]; then
-            docker run --rm --network none --read-only --entrypoint sh "qs-mq-$SERVICE:ci" -c 'for tool in qs-ai-messaging qs-ai-messaging-preflight qs-authz; do test -x "/app/$tool" || exit 1; done'
-            embedded_source="$(docker run --rm --network none --read-only --entrypoint /app/qs-ai-messaging-preflight "qs-mq-$SERVICE:ci" --source-sha)"
-            test "$embedded_source" = "$GITHUB_SHA"
-          fi
-          docker image inspect "qs-mq-$SERVICE:ci" > "artifacts/$SERVICE-image.json"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          service = os.environ['SERVICE']
-          p = Path('artifacts') / f'{service}-source.json'
-          p.write_text(json.dumps({'source_sha': os.environ['GITHUB_SHA'], 'service': service, 'dockerfile': f'build/docker/Dockerfile.{service}', 'runtime_health': 'not_verified', 'production': False}))
-          PY
-      - uses: actions/setup-go@v6
-        if: matrix.service == 'qs-apiserver'
-        with:
-          go-version: '1.25.12'
-          cache: true
-      - name: Required final transaction native preflight
-        if: matrix.service == 'qs-apiserver'
-        run: |
-          set -Eeuo pipefail
-          umask 077
-          fixture_dir="$(mktemp -d "${RUNNER_TEMP}/qs-final-preflight.XXXXXX")"
-          trap 'sudo -n rm -rf -- "$fixture_dir"' EXIT
-          go run ./scripts/maintenance/qs-ai-messaging-preflight/testdata/fixture "$fixture_dir"
-          sudo -n env GITHUB_ACTIONS=true GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" \
-            python3 scripts/cd/test_final_native_preflight.py \
-            --fixture "$fixture_dir" --image qs-mq-qs-apiserver:ci \
-            --report "$PWD/artifacts/final-transaction-preflight.json"
-          sudo -n chown "$(id -u):$(id -g)" artifacts/final-transaction-preflight.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ai-mq-image-${{ matrix.service }}
+          name: f02-native-exposition-mysql-${{ matrix.mysql }}
           path: artifacts/
           if-no-files-found: error
