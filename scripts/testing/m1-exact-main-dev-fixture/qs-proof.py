@@ -1,3 +1,4 @@
+import re
 import signal
 import urllib.request
 import urllib.error
@@ -7,6 +8,27 @@ qs = Path(os.environ['M1_QS_SOURCE']).resolve()
 qs_sha = '6f6f41a12cdc67e885dd75be5306856ac8146550'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
+
+def panic_fingerprint(raw):
+    fault = re.search(r'^(?:panic: |fatal error: ).*$', raw, re.MULTILINE)
+    if fault is None:
+        return None
+    runtime_faults = (
+        'invalid memory address or nil pointer dereference',
+        'assignment to entry in nil map',
+        'index out of range',
+        'slice bounds out of range',
+        'concurrent map writes',
+        'interface conversion',
+    )
+    stack = raw[fault.end():]
+    function_re = r'^((?:github\.com/|runtime\.|net/|sync\.|main\.)[A-Za-z0-9_./*()<>-]+)\('
+    location_re = r'^\s*\S*?(/(?:internal|pkg|cmd|src)/[A-Za-z0-9_./-]+\.go:\d+)(?:\s|$)'
+    return {
+        'kind':next((kind for kind in runtime_faults if kind in fault[0]), 'other'),
+        'frames':re.findall(function_re, stack, re.MULTILINE)[:16],
+        'locations':re.findall(location_re, stack, re.MULTILINE)[:16],
+    }
 
 def fixture_env():
     allowed = {'PATH','HOME','GOPATH','GOMODCACHE','GOCACHE','TMPDIR','USER','LOGNAME','SHELL','LANG','LC_ALL','GOMAXPROCS'}
@@ -260,7 +282,6 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                 assert client.connect_ex(('127.0.0.1',port)) != 0
         receipt['qs_listener_and_pid_files_released']=True
 
-        import re
         api_log=(checkout/'logs/apiserver.log').read_text()
         def fields(message, field):
             found={}
@@ -304,9 +325,13 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                 except (ChildProcessError, ProcessLookupError):
                     pass
         for log in (checkout/'logs').glob('*.log'):
-            body = log.read_text(errors='replace').lower()
+            raw = log.read_text(errors='replace')
+            body = raw.lower()
             receipt['qs_process_logs'][log.name] = {
                 'lines':len(body.splitlines()),
                 'signatures':[key for key,phrase in signatures.items() if phrase in body],
             }
+            fault = panic_fingerprint(raw)
+            if fault:
+                receipt['qs_process_logs'][log.name]['panic'] = fault
             shutil.copyfile(log,receipt_dir/('qs-service-'+log.name))
