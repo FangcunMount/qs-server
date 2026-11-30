@@ -1,167 +1,107 @@
-name: AI bridge MySQL
+name: M1 exact-main developer quick-start and shutdown
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
 permissions:
   contents: read
-env:
-  # Only availability is shared; credentials stay in the service/login inputs.
-  CI_DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' || secrets.DOCKERHUB_TOKEN != '' }}
 jobs:
-  delivery:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        mysql: ['8.0.36', '8.4']
-    services:
-      mysql:
-        image: mysql:${{ matrix.mysql }}
-        credentials:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-        env:
-          MYSQL_ROOT_PASSWORD: bridge_test_root
-          MYSQL_DATABASE: qs_bridge_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pbridge_test_root --silent"
-          --health-interval=5s --health-timeout=3s --health-retries=30
+  quickstart:
+    if: github.ref == 'refs/heads/codex/m1-current-main-developer-start-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    env:
+      GOWORK: 'off'
+      GOMAXPROCS: '4'
     steps:
       - uses: actions/checkout@v6
-      - name: Log in for CI image pulls
-        if: env.CI_DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          logout: true
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 6f6f41a12cdc67e885dd75be5306856ac8146550
+          path: qs-source
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: FangcunMount/iam
+          ref: dccb397811b1737c2472ff41a805ee449dbad089
+          path: iam-source
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: FangcunMount/infra
+          ref: 982ad74b8f4f64cc88436ba1ec440332e1afe158
+          path: infra-source
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.25.12'
-          cache: true
-      - name: Apply bridge schema to isolated test database
-        env:
-          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          go-version: 1.25.12
+          cache-dependency-path: |
+            qs-source/go.sum
+            iam-source/go.sum
+      - name: Prepare local clients and isolated dependency images
+        shell: bash
         run: |
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000072_ai_bridge_delivery.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000083_ai_runtime_index.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000091_ai_messaging.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000092_ai_messaging_failures.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000093_ai_messaging_legacy_commands.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000094_ai_messaging_admission.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000095_ai_messaging_observations.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000097_ai_command_retirement.up.sql
-          docker exec -i "$MYSQL_CONTAINER" mysql -uroot -pbridge_test_root qs_bridge_test < internal/pkg/migration/migrations/mysql/000106_transaction_messaging.up.sql
-      - name: Verify durable request and result transactions
+          set -euo pipefail
+          if ! command -v mysql >/dev/null || ! command -v redis-cli >/dev/null; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y -qq mysql-client redis-tools
+          fi
+          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+          printf '%s\n' "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/m1-fixture-venv"
+          "$RUNNER_TEMP/m1-fixture-venv/bin/pip" -q install PyYAML==6.0.2
+          mongo='mongo@sha256:a8f480ae7d56f04302f9eb2e00ac2e41f7bbb7ff040730bbdc3a008d6b1fd50c'
+          docker pull --platform linux/amd64 --quiet "$mongo"
+          docker pull --platform linux/amd64 --quiet mysql:8.4.13
+          docker pull --platform linux/amd64 --quiet redis@sha256:db5f4f7bb77caf012de2902f3b4667ff020a9e6b67e4216a027b58f72ba90eb4
+          cli=$(docker create --network none "$mongo")
+          trap 'docker rm -v "$cli" >/dev/null' EXIT
+          mkdir "$RUNNER_TEMP/m1-bin"
+          docker cp "$cli:/usr/bin/mongosh" "$RUNNER_TEMP/m1-bin/mongosh"
+          "$RUNNER_TEMP/m1-bin/mongosh" --version
+          printf '%s\n' "$RUNNER_TEMP/m1-bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE/infra-source"
+          bash scripts/rocketmq/fetch-release.sh > "$RUNNER_TEMP/m1-broker-fetch.log" 2>&1
+          docker build --platform linux/amd64 --label org.fangcunmount.m1.fixture=m1-current-hosted \
+            --iidfile "$RUNNER_TEMP/m1-broker-image" --file components/rocketmq/Dockerfile components/rocketmq
+      - name: Run the exact developer entry points against real isolated dependencies
+        shell: bash
         env:
-          QS_AI_BRIDGE_TEST_DSN: 'root:bridge_test_root@tcp(127.0.0.1:3306)/qs_bridge_test?parseTime=true'
-          QS_AI_MQ_TEST_DSN: 'root:bridge_test_root@tcp(127.0.0.1:3306)/qs_bridge_test?parseTime=true'
-          GOWORK: 'off'
+          M1_QS_SOURCE: ${{ github.workspace }}/qs-source
+          M1_IAM_SOURCE: ${{ github.workspace }}/iam-source
+          M1_INFRA_SOURCE: ${{ github.workspace }}/infra-source
         run: |
-          mkdir -p artifacts
-          go test -p 1 -tags=integration -count=1 -race -json ./internal/apiserver/application/aibridge ./internal/apiserver/infra/mysql/aibridge ./internal/apiserver/infra/aibridge ./internal/apiserver/transport/grpc/aibridge > artifacts/ai-mq-tests.json
-          {
-            go test -count=1 -race -json ./internal/apiserver/transport/rest/handler ./internal/apiserver/transport/rest -run '^TestMQ'
-            go test -count=1 -race -json ./internal/apiserver/container/modules/interpretation ./internal/apiserver/options ./internal/apiserver/transport/grpc/service ./internal/collection-server/transport/rest/handler -run '^TestMQ'
-            go test -count=1 -race -json ./internal/apiserver/transport/grpc ./internal/collection-server/infra/grpcclient ./internal/collection-server/application/aiexplanation ./internal/collection-server/transport/rest
-            go test -tags=integration -count=1 -race -json ./scripts/maintenance/qs-ai-messaging
-            go test -count=1 -race -json ./internal/apiserver/maintenance/aimessagingbinding ./scripts/maintenance/qs-ai-messaging-preflight
-          } >> artifacts/ai-mq-tests.json
-          go build ./cmd/qs-apiserver ./cmd/collection-server
-          go build -tags=m3_ai_paired -o artifacts/current-ai-paired-probe ./tests/m3_ai_paired_probe
-          go build -ldflags "-X main.sourceSHA=${{ github.sha }}" -o artifacts/qs-ai-messaging ./scripts/maintenance/qs-ai-messaging
-          go build -ldflags "-X main.sourceSHA=${{ github.sha }}" -o artifacts/qs-ai-messaging-preflight ./scripts/maintenance/qs-ai-messaging-preflight
-          python3 scripts/cd/test_ai_messaging_release.py > artifacts/ai-mq-release-tests.json
-          python3 scripts/testing/ai-mq-report.py artifacts/ai-mq-tests.json
+          set -euo pipefail
+          umask 077
+          fixture="$GITHUB_WORKSPACE/diagnostic/scripts/testing/m1-exact-main-dev-fixture"
+          report="$RUNNER_TEMP/m1-review"
+          mkdir "$report"
+          M1_BROKER_IMAGE=$(cat "$RUNNER_TEMP/m1-broker-image")
+          export M1_BROKER_IMAGE
+          if "$RUNNER_TEMP/m1-fixture-venv/bin/python" -B "$fixture/run.py" \
+              > "$report/phases.txt" 2> "$RUNNER_TEMP/m1-fixture.stderr"; then
+            code=0
+          else
+            code=$?
+          fi
+          if [[ -s "$fixture/receipt.json" ]]; then
+            jq '{qs_source,iam_source,source,mysql_version,qs_schema_pair,qs_ready,qs_owned_processes_shutdown,
+                 qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,qs_listener_and_pid_files_released,
+                 actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
+                 "qs-quick-start","qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
+              "$fixture/receipt.json" > "$report/receipt.json"
+            jq -r '{qs_source,qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,compose_down}' "$report/receipt.json"
+          fi
+          if [[ "$code" != 0 ]]; then
+            sed -nE '/^(AssertionError:|RuntimeError:|TimeoutError:|KeyError:|OSError:|ChildProcessError:)/p' \
+              "$RUNNER_TEMP/m1-fixture.stderr" > "$report/failure.txt"
+            cat "$report/failure.txt"
+          fi
+          exit "$code"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ai-mq-mysql-${{ matrix.mysql }}
-          path: |
-            artifacts/ai-mq-tests.json
-            artifacts/qs-ai-messaging
-            artifacts/qs-ai-messaging-preflight
-            artifacts/ai-mq-release-tests.json
-          if-no-files-found: error
-  images:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        service: [qs-apiserver, collection-server]
-    steps:
-      - uses: actions/checkout@v6
-      - name: Log in for CI image pulls
-        if: env.CI_DOCKERHUB_LOGIN == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
-        with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          logout: true
-      - uses: docker/setup-buildx-action@v4
-        with:
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: build/docker/Dockerfile.${{ matrix.service }}
-          platforms: linux/amd64
-          build-args: |
-            GIT_COMMIT=${{ github.sha }}
-            GIT_BRANCH=${{ github.ref_name }}
-            VERSION=mq-candidate
-          load: true
-          tags: qs-mq-${{ matrix.service }}:ci
-          cache-from: type=gha,scope=qs-ai-mq-${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=qs-ai-mq-${{ matrix.service }}
-      - name: Verify standard image without publication or production startup
-        env:
-          SERVICE: ${{ matrix.service }}
-        run: |
-          mkdir -p artifacts
-          docker run --rm --network none --read-only --entrypoint sh "qs-mq-$SERVICE:ci" -c 'test "$(id -u)" != "0" && test "$TZ" = Asia/Shanghai && test -x /app/'"$SERVICE"
-          if [ "$SERVICE" = qs-apiserver ]; then
-            docker run --rm --network none --read-only --entrypoint sh "qs-mq-$SERVICE:ci" -c 'for tool in qs-ai-messaging qs-ai-messaging-preflight qs-authz; do test -x "/app/$tool" || exit 1; done'
-            embedded_source="$(docker run --rm --network none --read-only --entrypoint /app/qs-ai-messaging-preflight "qs-mq-$SERVICE:ci" --source-sha)"
-            test "$embedded_source" = "$GITHUB_SHA"
-          fi
-          docker image inspect "qs-mq-$SERVICE:ci" > "artifacts/$SERVICE-image.json"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          service = os.environ['SERVICE']
-          p = Path('artifacts') / f'{service}-source.json'
-          p.write_text(json.dumps({'source_sha': os.environ['GITHUB_SHA'], 'service': service, 'dockerfile': f'build/docker/Dockerfile.{service}', 'runtime_health': 'not_verified', 'production': False}))
-          PY
-      - uses: actions/setup-go@v6
-        if: matrix.service == 'qs-apiserver'
-        with:
-          go-version: '1.25.12'
-          cache: true
-      - name: Required final transaction native preflight
-        if: matrix.service == 'qs-apiserver'
-        run: |
-          set -Eeuo pipefail
-          umask 077
-          fixture_dir="$(mktemp -d "${RUNNER_TEMP}/qs-final-preflight.XXXXXX")"
-          trap 'sudo -n rm -rf -- "$fixture_dir"' EXIT
-          go run ./scripts/maintenance/qs-ai-messaging-preflight/testdata/fixture "$fixture_dir"
-          sudo -n env GITHUB_ACTIONS=true GITHUB_SHA="$GITHUB_SHA" RUNNER_TEMP="$RUNNER_TEMP" \
-            python3 scripts/cd/test_final_native_preflight.py \
-            --fixture "$fixture_dir" --image qs-mq-qs-apiserver:ci \
-            --report "$PWD/artifacts/final-transaction-preflight.json"
-          sudo -n chown "$(id -u):$(id -g)" artifacts/final-transaction-preflight.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ai-mq-image-${{ matrix.service }}
-          path: artifacts/
-          if-no-files-found: error
+          name: m1-exact-main-developer-receipt
+          path: ${{ runner.temp }}/m1-review/
+          retention-days: 14

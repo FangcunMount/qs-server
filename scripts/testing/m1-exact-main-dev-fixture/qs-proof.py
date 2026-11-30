@@ -1,0 +1,273 @@
+import signal
+import urllib.request
+import urllib.error
+import yaml
+
+qs = Path(os.environ['M1_QS_SOURCE']).resolve()
+qs_sha = '6f6f41a12cdc67e885dd75be5306856ac8146550'
+sql_name = 'qs_runtime_closure_20261110'
+mongo_name = 'qs_m1_test'
+
+def fixture_env():
+    allowed = {'PATH','HOME','GOPATH','GOMODCACHE','GOCACHE','TMPDIR','USER','LOGNAME','SHELL','LANG','LC_ALL','GOMAXPROCS'}
+    return {**{k:v for k,v in os.environ.items() if k in allowed},'GOWORK':'off','GOFLAGS':'-mod=readonly -p=4'}
+
+def private_json(path, value):
+    path.write_text(json.dumps(value)+'\n')
+    path.chmod(0o600)
+    return path
+
+def issue_service_tls(directory):
+    p = directory/'services-tls'
+    p.mkdir(mode=0o700)
+    key, ca = p/'ca.key', p/'ca.crt'
+    run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=owned-m1-development-ca',
+         '-keyout',str(key),'-out',str(ca),'-addext','basicConstraints=critical,CA:TRUE'])
+    names = {'iam':'iam-apiserver.svc','api':'qs-apiserver.svc','collection':'qs-collection-server.svc','worker':'qs-worker.svc'}
+    result = {'ca':ca}
+    for i,(role,name) in enumerate(names.items(),1):
+        cert, priv, csr, ext = (p/f'{role}.{suffix}' for suffix in ('crt','key','csr','ext'))
+        run(['openssl','req','-newkey','rsa:2048','-nodes','-subj',f'/OU=QS/CN={name}','-keyout',str(priv),'-out',str(csr)])
+        ext.write_text(f'basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1,DNS:{name},DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\n')
+        run(['openssl','x509','-req','-in',str(csr),'-CA',str(ca),'-CAkey',str(key),'-set_serial',str(i),
+             '-days','1','-extfile',str(ext),'-out',str(cert)])
+        result[role] = cert, priv
+    return result
+
+def log_run(name, argv, cwd, env, timeout=90):
+    started = time.monotonic()
+    child = subprocess.run(argv,cwd=cwd,env=env,text=True,capture_output=True,timeout=timeout)
+    (receipt_dir/f'{name}.log').write_text(child.stdout+child.stderr)
+    receipt[name]={'exit':child.returncode,'seconds':round(time.monotonic()-started,2)}
+    if child.returncode:
+        raise RuntimeError(f'{name} failed with exit {child.returncode}')
+
+def prepare_qs_data(directory, compose, mysql_port, mongo_port, password):
+    assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=qs,text=True).strip()==qs_sha
+    assert not subprocess.check_output(['git','status','--porcelain'],cwd=qs)
+    receipt['qs_source'] = qs_sha
+    # The names can only address databases inside this run's Compose project.
+    query = f'CREATE DATABASE {sql_name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci'
+    subprocess.run(compose+['exec','-T','mysql','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot'],input=query,text=True,check=True,timeout=15)
+    mongo = compose+['exec','-T','mongo','mongosh','--quiet','--eval']
+    run(mongo+['if (rs.initiate({_id:"m1dev",members:[{_id:0,host:"127.0.0.1:27017"}]}).ok !== 1) quit(1)'])
+    for _ in range(25):
+        if run(mongo+['if (!db.hello().isWritablePrimary) quit(1)'],check=False,timeout=7).returncode==0:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError('owned Mongo replica set did not elect primary')
+    overlay = private_json(directory/'go-overlay.json',{'Replace':{
+        str(qs/'internal/apiserver/integration/runtimeclosure/m1_owned_bootstrap_test.go'): str(receipt_dir/'bootstrap_test.go')}})
+    env = dict(fixture_env(),M1_TEST_SQL_DSN=f'root:{password}@tcp(127.0.0.1:{mysql_port})/{sql_name}?parseTime=true&multiStatements=true',
+               M1_TEST_MONGO_URI=f'mongodb://127.0.0.1:{mongo_port}/?replicaSet=m1dev&directConnection=true')
+    log_run('qs-bootstrap',['go','test','-tags=integration','-overlay',str(overlay),'-ldflags',
+            '-X github.com/FangcunMount/qs-server/pkg/version.GitCommit='+qs_sha,'-run',
+            '^TestM1OwnedDeveloperBootstrap$','-count=1','-v','./internal/apiserver/integration/runtimeclosure'],qs,env,timeout=500)
+    receipt['qs_schema_pair']={'mysql':111,'mongo':44,'initial_bindings':['qs.mysql','qs.mongo']}
+
+def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redis_password,
+             iam_http, iam_grpc, broker_port, broker_ca, routes, credentials, attempt=1):
+    tls = {role:(directory/'services-tls'/f'{role}.crt',directory/'services-tls'/f'{role}.key')
+           for role in ('api','collection','worker')}
+    tls_ca = str(directory/'services-tls/ca.crt')
+    # Clone only the exact tracked source, so Make's relative binary and config
+    # paths resolve normally and the original worktree stays untouched.
+    checkout = directory/f'qs-{attempt}'
+    run(['git','clone','--quiet','--shared','--no-checkout',str(qs),str(checkout)],timeout=45)
+    run(['git','-C',str(checkout),'checkout','--quiet','--detach',qs_sha],timeout=45)
+    ports = [socket_port() for _ in range(7)]
+    assert len(set(ports+[mysql_port,mongo_port,redis_port,iam_http,iam_grpc,broker_port]))==13
+    api_http, api_https, api_grpc, api_grpc_health, collection_http, collection_https, worker_http = ports
+    role_specs = {
+        'api':('apiserver',api_http,api_https),
+        'collection':('collection-server',collection_http,collection_https),
+        'worker':('worker',worker_http,None),
+    }
+    configs = {}
+    delegation = secrets.token_hex(40)
+    for role,(template,http,https) in role_specs.items():
+        c = yaml.safe_load((checkout/f'configs/{template}.dev.yaml').read_text())
+        cert,key = map(str,tls[role])
+        if role != 'worker':
+            c['insecure'].update({'bind-address':'127.0.0.1','bind-port':http})
+            c['secure'].update({'bind-address':'127.0.0.1','bind-port':https,
+                                'tls':{'cert-file':cert,'private-key-file':key}})
+            endpoint = f'127.0.0.1:{iam_grpc}'
+            c['iam']['grpc'].update(address=endpoint,tls={'enabled':True,'ca-file':tls_ca,'cert-file':cert,'key-file':key})
+            c['iam']['jwks'].update(url=f'http://127.0.0.1:{iam_http}/.well-known/jwks.json',**{'grpc-endpoint':endpoint})
+            c['delegated-subject']={'enabled':True,'current-key':delegation,'ttl':'60s'}
+        else:
+            c['metrics'].update(bind_address='127.0.0.1',bind_port=http)
+        if role in ('api','worker'):
+            c['mysql'].update(host=f'127.0.0.1:{mysql_port}',username='root',password=mysql_password,database=sql_name,
+                              **{'log-level':1})
+            c['mongodb'].update(database=mongo_name, url=f'mongodb://127.0.0.1:{mongo_port}/?replicaSet=m1dev&directConnection=true',
+                                **{'enable-logger':False,'max-pool-size':8})
+            broker_role = 'm3-qs-apiserver' if role=='api' else 'm3-qs-worker'
+            c['messaging']['rocketmq'].update(endpoint=f'127.0.0.1:{broker_port}',routes_file=str(routes),
+                                              ca_file=str(broker_ca),credentials_file=str(credentials[broker_role]))
+            if role == 'api':
+                c['messaging']['rocketmq']['transactions']['qs.mysql']['credentials_file']=str(credentials[broker_role])
+                c['messaging']['rocketmq']['transactions']['qs.mongo']['credentials_file']=str(credentials['m3-qs-mongo'])
+                c['migration']['database']=''
+                c['grpc'].update({'bind-address':'127.0.0.1','bind-port':api_grpc,'healthz-port':api_grpc_health,
+                                  'tls-cert-file':cert,'tls-key-file':key})
+                c['grpc']['mtls']['ca-file']=tls_ca
+                c['grpc']['auth']['enabled']=False
+                c['grpc']['acl'].update(enabled=True,**{'config-file':'configs/grpc-acl.prod.yaml'})
+            else:
+                c['grpc']['apiserver-addr']=f'127.0.0.1:{api_grpc}'
+        else:
+            c['grpc_client']['endpoint']=f'127.0.0.1:{api_grpc}'
+        if role != 'api':
+            client = c['grpc'] if role=='worker' else c['grpc_client']
+            client.update({'tls-ca-file':tls_ca,'tls-cert-file':cert,'tls-key-file':key})
+        for profile in [c['redis'],*c['redis_profiles'].values()]:
+            profile.update(host='127.0.0.1',port=redis_port,username='default',password=redis_password)
+        c['log']['output-paths']=['stdout']
+        path=checkout/'configs'/f'm1-owned-{role}.yaml'
+        path.write_text(yaml.safe_dump(c))
+        path.chmod(0o600)
+        configs[role]=path
+    env=dict(fixture_env(),MYSQL_HOST='127.0.0.1',MYSQL_PORT=str(mysql_port),MYSQL_USER='root',MYSQL_PASSWORD=mysql_password,
+             MONGO_HOST='127.0.0.1',MONGO_PORT=str(mongo_port),REDIS_HOST='127.0.0.1',REDIS_PORT=str(redis_port),
+             REDIS_USERNAME='default',REDIS_PASSWORD=redis_password,CHECK_TIMEOUT='5')
+    args=['make','ENV=dev','APISERVER_CONFIG='+str(configs['api']),'COLLECTION_CONFIG='+str(configs['collection']),
+          'WORKER_CONFIG='+str(configs['worker']),f'APISERVER_PORT={api_http}',f'COLLECTION_PORT={collection_http}']
+    roles={'api':('apiserver','qs-apiserver',api_http,'/readyz'),
+           'collection':('collection','collection-server',collection_http,'/readyz'),
+           'worker':('worker','qs-worker',worker_http,'/readyz')}
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def fetch(port,path):
+        with opener.open(f'http://127.0.0.1:{port}{path}',timeout=2) as response:
+            return response.status,response.read(65536)
+    def owned_pid(role):
+        filename,binary,_,_=roles[role]
+        path=checkout/'tmp/pids'/f'{filename}.pid'
+        if not path.is_file():
+            return None
+        pid=int(path.read_text().strip())
+        result=subprocess.run(['ps','-p',str(pid),'-o','command='],capture_output=True,text=True)
+        expected=f'./bin/{binary} --config={configs[role]}'
+        return pid if result.returncode==0 and result.stdout.strip()==expected else None
+    original_pids = {}
+    exits = {}
+    try:
+        rejected = 'm1-fixture-invalid-redis-credential'
+        start_check = time.monotonic()
+        error = subprocess.run(args+['quick-start'],cwd=checkout, env={**env,'REDIS_PASSWORD':rejected},
+                               text=True,capture_output=True, timeout=30)
+        out = error.stdout + error.stderr
+        assert error.returncode != 0 and 'Redis Cache' in out and '连接失败' in out
+        assert rejected not in out and redis_password not in out
+        assert '构建所有服务' not in out and '启动 qs-apiserver' not in out
+        assert not any((checkout/'bin'/item[1]).exists() for item in roles.values())
+        assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
+        (receipt_dir/'qs-invalid-redis-quick-start.log').write_text(out)
+        receipt['invalid_redis_rejected'] = dict(exit=error.returncode, seconds=round(time.monotonic()-start_check,2),
+                                                  no_binaries_produced=True, no_process_started=True,
+                                                  no_secret_in_output=True)
+        log_run('qs-quick-start',args+['quick-start'],checkout,env,timeout=700)
+        receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
+        ready={}
+        for role,(_,_,port,path) in roles.items():
+            for _ in range(100):
+                if not owned_pid(role):
+                    raise RuntimeError(f'owned {role} process exited before readiness')
+                try:
+                    status,body=fetch(port,path)
+                    if role=='worker':
+                        worker_state=json.loads(body)
+                        assert worker_state['redis']['summary']['ready'] is True
+                        if 'Worker started, waiting for events' not in (checkout/'logs/worker.log').read_text():
+                            time.sleep(.25)
+                            continue
+                    assert status==200
+                    ready[role]={'path':path,'http':status,'body_sha256':hashlib.sha256(body).hexdigest()}
+                    break
+                except (OSError,ValueError,AssertionError,KeyError):
+                    time.sleep(.25)
+            else:
+                raise RuntimeError(f'owned {role} readiness deadline')
+        assert all(owned_pid(role) for role in roles)
+        receipt['qs_ready']=ready
+        log_run('qs-make-health',args+['health'],checkout,env)
+        jwks_status,jwks=fetch(iam_http,'/.well-known/jwks.json')
+        keys=json.loads(jwks)['keys']
+        assert jwks_status==200 and keys and any(row['kty']=='RSA' for row in keys)
+        iam_call=['grpcurl','-cacert',tls_ca,'-cert',str(tls['api'][0]),'-key',str(tls['api'][1]),
+                  '-import-path',str(iam/'api/grpc'),'-proto','iam/authz/v4/authz.proto',
+                  '-d','{}',f'127.0.0.1:{iam_grpc}','iam.authz.v4.AuthorizationService/GetCommittedPolicyVersion']
+        policy=run(iam_call,timeout=15,env=fixture_env())
+        version=int(json.loads(policy.stdout)['policyVersion'])
+        assert version>0
+        receipt['actual_iam_connection']={'jwks_http':jwks_status,'public_keys':len(keys),'committed_policy_version':version,
+                                          'principal':'qs-apiserver.svc','mtls':True}
+        catalog_path='/api/v1/assessment-models?keyword=M1%20isolated%20catalog%20fixture'
+        status,body=fetch(collection_http,catalog_path)
+        response=json.loads(body)
+        assert status==200 and response['code']==0 and response['data']['total']==1
+        models=response['data']['models']
+        assert len(models)==1 and models[0]['code']=='M1-OWNED-CATALOG'
+        status_miss,missing=fetch(collection_http,'/api/v1/assessment-models?keyword=M1%20absent%20fixture')
+        assert status_miss==200 and json.loads(missing)['data']['total']==0
+        receipt['qs_public_catalog_read']={'http':status,'body_sha256':hashlib.sha256(body).hexdigest(),
+                                          'record_code':models[0]['code'],'total':1,'negative_filter_total':0}
+        original_pids = {role: owned_pid(role) for role in roles}
+        assert all(original_pids.values())
+        log_run('qs-make-stop-all',args+['stop-all'],checkout,env)
+        deadline = time.monotonic()+60
+        pending = dict(original_pids)
+        while pending and time.monotonic()<deadline:
+            for role,pid in list(pending.items()):
+                finished,status=os.waitpid(pid,os.WNOHANG)
+                if finished:
+                    exits[role]=os.waitstatus_to_exitcode(status)
+                    del pending[role]
+            if pending:
+                time.sleep(.16)
+        receipt['qs_actual_exit_codes']=exits
+        assert not pending and set(exits.values())=={0}, f'owned shutdown pending={list(pending)} exits={exits}'
+        assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
+        for _,_,port,_ in roles.values():
+            with socket.socket() as client:
+                client.settimeout(1)
+                assert client.connect_ex(('127.0.0.1',port)) != 0
+        receipt['qs_listener_and_pid_files_released']=True
+
+        import re
+        api_log=(checkout/'logs/apiserver.log').read_text()
+        def fields(message, field):
+            found={}
+            for line in api_log.splitlines():
+                if message not in line:
+                    continue
+                key=re.search(r'(?:"'+field+r'"\s*:\s*"|'+field+r'=)([a-zA-Z0-9_/-]+)',line)
+                result=re.search(r'(?:"result"\s*:\s*"|result=)(success|failed)',line)
+                assert key and result, 'unexpected shutdown receipt format'
+                assert key[1] not in found, 'duplicated shutdown result for '+key[1]
+                found[key[1]]=result[1]
+            return found
+        stages=fields('API shutdown stage','stage')
+        resources=fields('Database resource shutdown','resource')
+        receipt['qs_api_shutdown_stages']=stages
+        receipt['qs_api_database_shutdown']=resources
+        assert set(stages)=={'transaction_drain','container_cleanup','publisher'} and set(stages.values())=={'success'}, stages
+        assert {'mysql','mongodb'} <= resources.keys() and any(key.startswith('redis/') for key in resources), resources
+        assert set(resources.values())=={'success'}, resources
+    finally:
+        for role in reversed(roles):
+            if role in exits:
+                continue
+            pid=original_pids.get(role) or owned_pid(role)
+            if pid:
+                try:
+                    before,_=os.waitpid(pid,os.WNOHANG)
+                    if not before:
+                        os.kill(pid,signal.SIGKILL)
+                        os.waitpid(pid,0)
+                except (ChildProcessError, ProcessLookupError):
+                    pass
+        for log in (checkout/'logs').glob('*.log'):
+            shutil.copyfile(log,receipt_dir/('qs-service-'+log.name))
