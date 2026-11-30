@@ -58,7 +58,6 @@ GOSEC_BASE_ARGS := -exclude-generated \
 APISERVER_BIN := $(BIN_DIR)/qs-apiserver
 COLLECTION_BIN := $(BIN_DIR)/collection-server
 WORKER_BIN := $(BIN_DIR)/qs-worker
-WORKER_PORT := 9092
 HEALTH_CHECK_ATTEMPTS ?= 1
 
 # 根据 ENV 选择配置与端口（默认 dev）
@@ -641,13 +640,24 @@ health-check: ## 检查所有服务健康状态
 		printf '%s: HTTP %s\n' "$$1" "$$code"; \
 		[ "$$code" = 200 ]; \
 	}; \
+	check_worker() { \
+		worker_pid=$$(cat '$(PID_DIR)/worker.pid' 2>/dev/null) || worker_pid=; \
+		case "$$worker_pid" in \
+			''|*[!0-9]*|0) worker_state=;; \
+			*) worker_state=$$(ps -p "$$worker_pid" -o stat= 2>/dev/null) || worker_state=;; \
+		esac; \
+		case "$$worker_state" in \
+			''|*Z*) echo "qs-worker: 未运行"; return 1;; \
+			*) echo "qs-worker: 运行中";; \
+		esac; \
+	}; \
 	attempt=1; \
 	while :; do \
 		if report=$$( \
 			failed=0; \
 			check_service qs-apiserver '$(APISERVER_PORT)' || failed=1; \
 			check_service collection-server '$(COLLECTION_PORT)' || failed=1; \
-			check_service qs-worker '$(WORKER_PORT)' || failed=1; \
+			check_worker || failed=1; \
 			exit "$$failed" \
 		); then \
 			printf '%s\n' "$$report"; exit 0; \
