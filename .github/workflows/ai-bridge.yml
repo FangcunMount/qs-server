@@ -1,100 +1,56 @@
-name: F06 exact-main MySQL history and physical handoff
+name: F06 QS MySQL history DDL response loss
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  f06-native:
+  ddl-fault:
     if: github.ref == 'refs/heads/codex/f06-mysql-main-replay-20261130'
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         mysql: ['8.0.36', '8.4.13']
-    env:
-      EXACT_MAIN: 6f6f41a12cdc67e885dd75be5306856ac8146550
-      FIXTURE_VERSION: ${{ matrix.mysql }}
-      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v6
         with:
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
           ref: 6f6f41a12cdc67e885dd75be5306856ac8146550
+          path: qs
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version: 1.25.12
-      - name: Run the original retry CLI and both read and write fences
-        shell: bash
+          cache-dependency-path: qs/go.sum
+      - name: Exercise the exact QS reader across four SQL fault points
+        env:
+          MYSQL_VERSION: ${{ matrix.mysql }}
+          GOWORK: 'off'
+          GOMAXPROCS: '4'
         run: |
           set -euo pipefail
           umask 077
-          test "$(git rev-parse HEAD)" = "$EXACT_MAIN"
-          test -z "$(git status --porcelain)"
-          report="$RUNNER_TEMP/f06-mysql-native"
-          mkdir "$report"
-          binary="$RUNNER_TEMP/qs-retry-handoff"
-          go build -buildvcs=true -trimpath \
-            -ldflags "-X github.com/FangcunMount/qs-server/pkg/version.GitCommit=$EXACT_MAIN" \
-            -o "$binary" ./scripts/maintenance/qs-retry-handoff
-          go version -m "$binary" | grep -F "vcs.revision=$EXACT_MAIN" > "$report/binary-revision.txt"
-          sha256sum "$binary" > "$report/binary.sha256"
-          owner="f06-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${FIXTURE_VERSION//./-}"
-          label="org.fangcunmount.f06.fixture=$owner"
-          image="mysql:$FIXTURE_VERSION"
-          export MYSQL_ROOT_PASSWORD
-          MYSQL_ROOT_PASSWORD=$(openssl rand -hex 18)
-          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
-          docker pull --platform linux/amd64 --quiet "$image" >/dev/null
-          cid=$(docker run -d --pull never --name "$owner" --label "$label" --platform linux/amd64 \
-            --publish '127.0.0.1::3306' --tmpfs '/var/lib/mysql:size=768m' --memory 1g \
-            --env MYSQL_ROOT_PASSWORD --env MYSQL_ROOT_HOST=% "$image" \
-            --innodb-buffer-pool-size=128M --skip-log-bin)
-          cleanup() {
-            rc=$?
-            if [[ $(docker inspect --format '{{index .Config.Labels "org.fangcunmount.f06.fixture"}}' "$cid") = "$owner" ]]; then
-              docker rm -f -v "$cid" >/dev/null
-              test -z "$(docker ps -aq --filter "label=$label")"
-              printf '%s\n' 'owned container removed' > "$report/cleanup.txt"
-            fi
-            exit "$rc"
-          }
-          trap cleanup EXIT
-          published=$(docker port "$cid" 3306/tcp)
-          [[ $published =~ ^127\.0\.0\.1:[0-9]+$ ]]
-          version=""
-          for _ in {1..75}; do
-            if version=$(docker exec -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$cid" \
-              mysql -h127.0.0.1 -uroot -N -e 'SELECT VERSION()' 2>/dev/null); then
-              break
-            fi
-            sleep 1
-          done
-          test "$version" = "$FIXTURE_VERSION"
-          printf '%s\n' "$version" > "$report/mysql-version.txt"
-          export QS_M3_FIXTURE_PROJECT="rocketmq-m2-$owner"
-          export QS_M3_RETRY_DSN="root:$MYSQL_ROOT_PASSWORD@tcp($published)/"
-          export QS_M3_RETRY_HANDOFF_CLI_REQUIRED=1 QS_F06_VERIFY_RESTRICTED_READER=1
-          export QS_M3_RETRY_HANDOFF_CLI_BINARY="$binary" QS_M3_RETRY_HANDOFF_CLI_SOURCE_SHA="$EXACT_MAIN"
-          go test -tags=integration,m3_retry_store -count=1 -timeout=5m -json \
-            ./internal/apiserver/container/internal/transaction -run '^TestM3RetryMySQLStore$' > "$report/tests.jsonl"
-          python3 - "$report/tests.jsonl" <<'PY'
-          import json, sys
-          rows = [json.loads(line) for line in open(sys.argv[1])]
-          case = 'TestM3RetryMySQLStore'
-          assert sum(r.get('Test') == case and r['Action'] == 'pass' for r in rows) == 1
-          assert not any(r['Action'] == 'fail' or (r['Action'] == 'skip' and r.get('Test') == case) for r in rows)
-          lines = [r.get('Output', '') for r in rows]
-          for key in ('F06_MYSQL_HIDDEN_ORIGINAL_REFUSED','F06_MYSQL_ORIGINAL_NAME_LOCK_HELD',
-                      'F06_MYSQL_SAME_NAME_VIEW_APPLY_REFUSED','F06_MYSQL_HISTORY_PROOF',
-                      'M3_QS_RETRY_STORE_RECEIPT'):
-              assert any(key in line for line in lines), key
-          print('Exact-main MySQL archive and physical write guards passed.')
-          PY
+          if ! command -v mysql >/dev/null; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y -qq mysql-client
+          fi
+          fixture="$PWD/diagnostic/scripts/testing/f06-mysql-reply"
+          qs="$PWD/qs"
+          binary="$RUNNER_TEMP/f06-operational-reader"
+          cp "$fixture/operational_probe.go.txt" "$RUNNER_TEMP/operational_probe_test.go"
+          jq -n --arg dst "$qs/internal/apiserver/infra/mysql/outboxhistory/operational_probe_test.go" \
+             --arg src "$RUNNER_TEMP/operational_probe_test.go" '{Replace:{($dst):$src}}' > "$RUNNER_TEMP/f06-overlay.json"
+          (cd "$qs" && go test -c -overlay "$RUNNER_TEMP/f06-overlay.json" -o "$binary" ./internal/apiserver/infra/mysql/outboxhistory)
+          docker pull "mysql:$MYSQL_VERSION"
+          python3 -B "$fixture/probe.py" "$MYSQL_VERSION" "$qs" "$binary" > "$RUNNER_TEMP/rename-receipt.json"
+          git -C qs diff --exit-code
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: f06-mysql-main-${{ matrix.mysql }}
-          path: ${{ runner.temp }}/f06-mysql-native/
-          if-no-files-found: error
-          retention-days: 14
+          name: qs-mysql-reply-${{ matrix.mysql }}
+          path: ${{ runner.temp }}/rename-receipt.json
+          retention-days: 7
