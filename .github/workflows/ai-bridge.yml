@@ -1,4 +1,4 @@
-name: M1 exact-main developer quick-start and shutdown
+name: M1 separate developer startup steps and shutdown
 on:
   workflow_dispatch:
 permissions:
@@ -92,7 +92,9 @@ jobs:
                  qs_api_shutdown_events,qs_api_expected_database_resources,
                  collection_log_sinks_from_source,
                  actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
-                 "qs-quick-start","qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
+                 qs_manual_launch_order,binary_sha256,"qs-manual-check-infra","qs-manual-build-all",
+                 "qs-manual-run-apiserver","qs-manual-run-collection","qs-manual-run-worker",
+                 "qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
               "$fixture/receipt.json" > "$report/receipt.json"
             jq -r '{qs_source,qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,compose_down}' "$report/receipt.json"
           fi

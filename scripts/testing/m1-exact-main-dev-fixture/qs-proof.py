@@ -252,11 +252,17 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
         receipt['invalid_redis_rejected'] = dict(make_jobs=4,exit=error.returncode, seconds=round(time.monotonic()-start_check,2),
                                                   no_binaries_produced=True, no_process_started=True,
                                                   no_secret_in_output=True)
-        log_run('qs-quick-start',args+['-j4','quick-start'],checkout,env,timeout=700)
+        log_run('qs-manual-check-infra',args+['check-infra'],checkout,env)
+        log_run('qs-manual-build-all',args+['build-all'],checkout,env,timeout=700)
         receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
-        ready={}
-        receipt['qs_ready']=ready
-        for role,(_,_,port,path) in roles.items():
+        assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
+        receipt['qs_ready'] = ready = {}
+        receipt['qs_manual_launch_order'] = launch_order = []
+        for role,(target,_,port,path) in roles.items():
+            log_run('qs-manual-run-'+target,args+['run-'+target],checkout,env)
+            for later_role, item in roles.items():
+                if later_role != role and later_role not in launch_order:
+                    assert not (checkout/'tmp/pids'/f'{item[0]}.pid').exists(), later_role
             for _ in range(100):
                 if not owned_pid(role):
                     receipt['qs_readiness_failure'] = {'role':role, **process_observations[role]}
@@ -276,6 +282,7 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                     time.sleep(.25)
             else:
                 raise RuntimeError(f'owned {role} readiness deadline')
+            launch_order.append(role)
         assert all(owned_pid(role) for role in roles)
         log_run('qs-make-health',args+['health'],checkout,env)
         jwks_status,jwks=fetch(iam_http,'/.well-known/jwks.json')
