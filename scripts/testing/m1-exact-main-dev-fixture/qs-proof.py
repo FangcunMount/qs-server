@@ -5,7 +5,7 @@ import urllib.error
 import yaml
 
 qs = Path(os.environ['M1_QS_SOURCE']).resolve()
-qs_sha = '6f6f41a12cdc67e885dd75be5306856ac8146550'
+qs_sha = '2c1db799f7ab49d8e36f6184df98dca28803633e'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
 
@@ -147,7 +147,12 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             client.update({'tls-ca-file':tls_ca,'tls-cert-file':cert,'tls-key-file':key})
         for profile in [c['redis'],*c['redis_profiles'].values()]:
             profile.update(host='127.0.0.1',port=redis_port,username='default',password=redis_password)
-        c['log']['output-paths']=['stdout']
+        if role == 'collection':
+            assert c['log']['output-paths'] == ['stdout']
+            assert c['log']['error-output-paths'] == ['stderr']
+            receipt['collection_log_sinks_from_source'] = True
+        else:
+            c['log']['output-paths']=['stdout']
         path=checkout/'configs'/f'm1-owned-{role}.yaml'
         path.write_text(yaml.safe_dump(c))
         path.chmod(0o600)

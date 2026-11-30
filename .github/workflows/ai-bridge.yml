@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 6f6f41a12cdc67e885dd75be5306856ac8146550
+          ref: 2c1db799f7ab49d8e36f6184df98dca28803633e
           path: qs-source
           persist-credentials: false
       - uses: actions/checkout@v6
@@ -89,6 +89,7 @@ jobs:
             jq '{qs_source,iam_source,source,mysql_version,qs_schema_pair,qs_ready,qs_owned_processes_shutdown,
                  qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,qs_listener_and_pid_files_released,
                  qs_process_observations,qs_readiness_failure,qs_process_logs,
+                 collection_log_sinks_from_source,
                  actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
                  "qs-quick-start","qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
               "$fixture/receipt.json" > "$report/receipt.json"
