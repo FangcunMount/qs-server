@@ -30,6 +30,33 @@ def panic_fingerprint(raw):
         'locations':re.findall(location_re, stack, re.MULTILINE)[:16],
     }
 
+def shutdown_events(raw):
+    fields = {'API shutdown stage':'stage','Database resource shutdown':'resource'}
+    events = []
+    for line in raw.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record,dict) or record.get('message') not in fields:
+            continue
+        field = fields[record['message']]
+        key, result = record.get(field), record.get('result')
+        assert isinstance(key,str) and re.fullmatch('[A-Za-z0-9_/-]+',key)
+        assert result in ('success','failed')
+        events.append({'kind':field,'key':key,'result':result})
+    return events
+
+def shutdown_results(events, kind):
+    results = {}
+    for item in events:
+        if item['kind'] != kind:
+            continue
+        key = item['key']
+        assert key not in results, 'duplicated shutdown result for '+key
+        results[key] = item['result']
+    return results
+
 def fixture_env():
     allowed = {'PATH','HOME','GOPATH','GOMODCACHE','GOCACHE','TMPDIR','USER','LOGNAME','SHELL','LANG','LC_ALL','GOMAXPROCS'}
     return {**{k:v for k,v in os.environ.items() if k in allowed},'GOWORK':'off','GOFLAGS':'-mod=readonly -p=4'}
@@ -151,6 +178,13 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             assert c['log']['output-paths'] == ['stdout']
             assert c['log']['error-output-paths'] == ['stderr']
             receipt['collection_log_sinks_from_source'] = True
+        elif role == 'api':
+            c['log'].update({'format':'json','enable-color':False,'enable-level-output':False,
+                             'enable-time-rotation':False,'output-paths':['stdout'],'error-output-paths':['stderr']})
+            receipt['qs_api_expected_database_resources'] = [
+                'mysql','mongodb','redis/default',
+                *['redis/profile/'+name for name in sorted(c['redis_profiles'])],
+            ]
         else:
             c['log']['output-paths']=['stdout']
         path=checkout/'configs'/f'm1-owned-{role}.yaml'
@@ -287,24 +321,18 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                 assert client.connect_ex(('127.0.0.1',port)) != 0
         receipt['qs_listener_and_pid_files_released']=True
 
-        api_log=(checkout/'logs/apiserver.log').read_text()
-        def fields(message, field):
-            found={}
-            for line in api_log.splitlines():
-                if message not in line:
-                    continue
-                key=re.search(r'(?:"'+field+r'"\s*:\s*"|'+field+r'=)([a-zA-Z0-9_/-]+)',line)
-                result=re.search(r'(?:"result"\s*:\s*"|result=)(success|failed)',line)
-                assert key and result, 'unexpected shutdown receipt format'
-                assert key[1] not in found, 'duplicated shutdown result for '+key[1]
-                found[key[1]]=result[1]
-            return found
-        stages=fields('API shutdown stage','stage')
-        resources=fields('Database resource shutdown','resource')
+        events = shutdown_events((checkout/'logs/apiserver.log').read_text())
+        receipt['qs_api_shutdown_events'] = events
+        stages = shutdown_results(events,'stage')
+        resources = shutdown_results(events,'resource')
         receipt['qs_api_shutdown_stages']=stages
         receipt['qs_api_database_shutdown']=resources
         assert set(stages)=={'transaction_drain','container_cleanup','publisher'} and set(stages.values())=={'success'}, stages
-        assert {'mysql','mongodb'} <= resources.keys() and any(key.startswith('redis/') for key in resources), resources
+        assert events[:3] == [
+            {'kind':'stage','key':key,'result':'success'}
+            for key in ('transaction_drain','container_cleanup','publisher')
+        ], events
+        assert set(resources)==set(receipt['qs_api_expected_database_resources']), resources
         assert set(resources.values())=={'success'}, resources
     finally:
         receipt['qs_process_logs'] = {}
