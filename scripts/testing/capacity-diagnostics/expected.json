@@ -1,0 +1,50 @@
+{
+  "collection-server": {
+    "archive_bytes": 24930848,
+    "archive_sha256": "fe3fc75a363e1c7a10b2b7692f33f2a47810fd84206e06833bffebe4df6e2b26",
+    "artifact_id": 14065893993,
+    "config": "sha256:3d4b33bd6b62d8332c14e41ed240e5ca3a2e31bd4d756d89e270c02d795d2bc0",
+    "layers": 13,
+    "manifest": "sha256:cf35ccdec39047567a1e68c2f82acd31793f4f7d21e9078b91def2267a8eb8f7",
+    "run": 43484874983,
+    "runtime_files": {
+      "/app/collection-server": "d692bdca45d2f73564e6dc60fcbaa5c0f9eaab2123cb3d54d1ba1246244a1d7e"
+    },
+    "source": "7014c24db0c6b57c130112752857b2bec0b9bc7d",
+    "zip_bytes": 24931982,
+    "zip_sha256": "sha256:f08bf9fb5fead3382ba75062ce09a3ed6d0be23abb52732b0561b6a220663536"
+  },
+  "qs-apiserver": {
+    "archive_bytes": 73345943,
+    "archive_sha256": "564fa1b336389ac9f4f3e025e3a41166e91a9d85051c9b89f4bc845fa48dea66",
+    "artifact_id": 14067206514,
+    "config": "sha256:50198794444ffe5253bd1d0aaaf7cc04785fab560e590d16d0f170f8ce798bf3",
+    "layers": 16,
+    "manifest": "sha256:3a42ae8e9b0044756a8a185be77aac7d8a969313f52d08c2b0da77175be54d63",
+    "run": 43484874983,
+    "runtime_files": {
+      "/app/qs-ai-messaging": "43b67b8b872bdc1fc393cfa223e594fd7dabd8de929e2d414e8415036827c667",
+      "/app/qs-ai-messaging-preflight": "8cdafb33b74a25048f1f9319315b13ff5c08f91f31a11d7a2ae89405e8392445",
+      "/app/qs-apiserver": "dcfb1a4ba3d1faf9dbfa452df695f21f933a0149bbc5612e6bae0cf55ce85187",
+      "/app/qs-authz": "7d259b587483bff12bb07774170fb4f3c80c606c4de2a28040c0974708ffcb0f"
+    },
+    "source": "7014c24db0c6b57c130112752857b2bec0b9bc7d",
+    "zip_bytes": 73347355,
+    "zip_sha256": "sha256:53bb4ada6e7b503699902b900b7f4cba66d3f8180d6933bb9099430b3c8c5b38"
+  },
+  "qs-worker": {
+    "archive_bytes": 20459443,
+    "archive_sha256": "101682bf0db6730d167646be44fbc187ee2c73782457033d16b001d84fd1dace",
+    "artifact_id": 14066737990,
+    "config": "sha256:c1d6f94c4fd9edf0a16317410ae8da68f3fba9233481924929ec1b8c2685ccda",
+    "layers": 11,
+    "manifest": "sha256:02d22b0b2dc8f378644e6fb9d6d1d8c7decd888674128b9d98145f8dbeaa0e90",
+    "run": 43484874983,
+    "runtime_files": {
+      "/app/qs-worker": "deb782fd8eeae813fbc05995106d5944bfcab526d598a15acd1b9463768902ba"
+    },
+    "source": "7014c24db0c6b57c130112752857b2bec0b9bc7d",
+    "zip_bytes": 20460558,
+    "zip_sha256": "sha256:de071265e16150f7291c86d7a8e2d09aa07e5e79fb62e447abc110a75b286fb0"
+  }
+}
