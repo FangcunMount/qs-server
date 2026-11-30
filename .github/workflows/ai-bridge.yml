@@ -88,12 +88,16 @@ jobs:
           if [[ -s "$fixture/receipt.json" ]]; then
             jq '{qs_source,iam_source,source,mysql_version,qs_schema_pair,qs_ready,qs_owned_processes_shutdown,
                  qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,qs_listener_and_pid_files_released,
+                 qs_process_observations,qs_readiness_failure,qs_process_logs,
                  actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
                  "qs-quick-start","qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
               "$fixture/receipt.json" > "$report/receipt.json"
             jq -r '{qs_source,qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,compose_down}' "$report/receipt.json"
           fi
           if [[ "$code" != 0 ]]; then
+            if [[ -s "$report/receipt.json" ]]; then
+              jq '{qs_ready,qs_readiness_failure,qs_process_logs,compose_down}' "$report/receipt.json"
+            fi
             sed -nE '/^(AssertionError:|RuntimeError:|TimeoutError:|KeyError:|OSError:|ChildProcessError:)/p' \
               "$RUNNER_TEMP/m1-fixture.stderr" > "$report/failure.txt"
             cat "$report/failure.txt"

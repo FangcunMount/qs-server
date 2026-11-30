@@ -142,15 +142,38 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
     def fetch(port,path):
         with opener.open(f'http://127.0.0.1:{port}{path}',timeout=2) as response:
             return response.status,response.read(65536)
+    process_observations = {}
+    receipt['qs_process_observations'] = process_observations
+
     def owned_pid(role):
         filename,binary,_,_=roles[role]
         path=checkout/'tmp/pids'/f'{filename}.pid'
         if not path.is_file():
+            process_observations[role] = {'state':'missing_pid_file'}
             return None
         pid=int(path.read_text().strip())
-        result=subprocess.run(['ps','-p',str(pid),'-o','command='],capture_output=True,text=True)
-        expected=f'./bin/{binary} --config={configs[role]}'
-        return pid if result.returncode==0 and result.stdout.strip()==expected else None
+        proc = Path('/proc') / str(pid)
+        try:
+            argv = (proc/'cmdline').read_bytes()
+            stat = (proc/'stat').read_text().rsplit(')',1)[1].split()
+            parent_matches = int(stat[1]) == os.getpid()
+            if stat[0] == 'Z':
+                process_observations[role] = {'state':'zombie','owned_parent':parent_matches}
+                if parent_matches:
+                    finished,status = os.waitpid(pid,os.WNOHANG)
+                    if finished:
+                        process_observations[role]['early_exit'] = os.waitstatus_to_exitcode(status)
+                return None
+            executable_matches = (proc/'exe').resolve(strict=True) == (checkout/'bin'/binary).resolve(strict=True)
+            cwd_matches = (proc/'cwd').resolve(strict=True) == checkout.resolve(strict=True)
+        except (FileNotFoundError, ProcessLookupError):
+            process_observations[role] = {'state':'missing_process'}
+            return None
+        argv_matches = argv == b'\0'.join((os.fsencode('./bin/'+binary),os.fsencode('--config='+str(configs[role])),b''))
+        process_observations[role] = {'state':stat[0], 'owned_parent':parent_matches,
+                                      'argv_matches':argv_matches,'executable_matches':executable_matches,
+                                      'working_directory_matches':cwd_matches}
+        return pid if all((argv_matches,executable_matches,cwd_matches,parent_matches)) else None
     original_pids = {}
     exits = {}
     try:
@@ -171,10 +194,12 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
         log_run('qs-quick-start',args+['quick-start'],checkout,env,timeout=700)
         receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
         ready={}
+        receipt['qs_ready']=ready
         for role,(_,_,port,path) in roles.items():
             for _ in range(100):
                 if not owned_pid(role):
-                    raise RuntimeError(f'owned {role} process exited before readiness')
+                    receipt['qs_readiness_failure'] = {'role':role, **process_observations[role]}
+                    raise RuntimeError(f'owned {role} process invalid before readiness: {process_observations[role]}')
                 try:
                     status,body=fetch(port,path)
                     if role=='worker':
@@ -191,7 +216,6 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             else:
                 raise RuntimeError(f'owned {role} readiness deadline')
         assert all(owned_pid(role) for role in roles)
-        receipt['qs_ready']=ready
         log_run('qs-make-health',args+['health'],checkout,env)
         jwks_status,jwks=fetch(iam_http,'/.well-known/jwks.json')
         keys=json.loads(jwks)['keys']
@@ -257,6 +281,16 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
         assert {'mysql','mongodb'} <= resources.keys() and any(key.startswith('redis/') for key in resources), resources
         assert set(resources.values())=={'success'}, resources
     finally:
+        receipt['qs_process_logs'] = {}
+        signatures = {
+            'address_in_use':'address already in use',
+            'permission_denied':'permission denied',
+            'config_error':'failed to load config',
+            'redis_error':'failed to connect to redis',
+            'tls_error':'tls handshake',
+            'grpc_error':'failed to connect to qs-apiserver',
+            'panic':'panic:',
+        }
         for role in reversed(roles):
             if role in exits:
                 continue
@@ -270,4 +304,9 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                 except (ChildProcessError, ProcessLookupError):
                     pass
         for log in (checkout/'logs').glob('*.log'):
+            body = log.read_text(errors='replace').lower()
+            receipt['qs_process_logs'][log.name] = {
+                'lines':len(body.splitlines()),
+                'signatures':[key for key,phrase in signatures.items() if phrase in body],
+            }
             shutil.copyfile(log,receipt_dir/('qs-service-'+log.name))
