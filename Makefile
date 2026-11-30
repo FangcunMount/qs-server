@@ -59,6 +59,8 @@ APISERVER_BIN := $(BIN_DIR)/qs-apiserver
 COLLECTION_BIN := $(BIN_DIR)/collection-server
 WORKER_BIN := $(BIN_DIR)/qs-worker
 HEALTH_CHECK_ATTEMPTS ?= 1
+HEALTH_CHECK_PATH := healthz
+WORKER_PORT := 9092
 
 # 根据 ENV 选择配置与端口（默认 dev）
 ifeq ($(ENV),prod)
@@ -353,8 +355,10 @@ version: ## 显示版本信息
 # 快速启动
 # ============================================================================
 
-quick-start: check-infra build-all run-all ## 快速启动 (检查环境 + 构建 + 运行所有服务)
-	@$(MAKE) health-check HEALTH_CHECK_ATTEMPTS=10
+quick-start: check-infra ## 快速启动 (检查环境 + 构建 + 运行所有服务)
+	@$(MAKE) build-all
+	@$(MAKE) run-all
+	@$(MAKE) health-check HEALTH_CHECK_PATH=readyz HEALTH_CHECK_ATTEMPTS=10
 	@echo "$(COLOR_GREEN)✅ 开发环境已就绪!$(COLOR_RESET)"
 	@echo ""
 	@echo "$(COLOR_BLUE)ℹ️  已启动服务:$(COLOR_RESET)"
@@ -636,7 +640,7 @@ health-check: ## 检查所有服务健康状态
 	case "$$attempts" in ''|*[!0-9]*|0) echo "HEALTH_CHECK_ATTEMPTS 必须为正整数" >&2; exit 2;; esac; \
 	check_service() { \
 		code=$$(curl --silent --noproxy '*' --max-time 2 --output /dev/null \
-			--write-out '%{http_code}' "http://localhost:$$2/healthz") || code=000; \
+			--write-out '%{http_code}' "http://localhost:$$2/$(HEALTH_CHECK_PATH)") || code=000; \
 		printf '%s: HTTP %s\n' "$$1" "$$code"; \
 		[ "$$code" = 200 ]; \
 	}; \
@@ -650,6 +654,9 @@ health-check: ## 检查所有服务健康状态
 			''|*Z*) echo "qs-worker: 未运行"; return 1;; \
 			*) echo "qs-worker: 运行中";; \
 		esac; \
+		if [ '$(HEALTH_CHECK_PATH)' = readyz ]; then \
+			check_service qs-worker '$(WORKER_PORT)'; \
+		fi; \
 	}; \
 	attempt=1; \
 	while :; do \
