@@ -141,6 +141,12 @@ func TestCollectionDevProdConfigContracts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			opts := collectionoptions.NewOptions()
 			loadConfig(t, filepath.Join(repoRoot(t), "configs", name), opts)
+			if name == "collection-server.dev.yaml" {
+				if !slices.Equal(opts.Log.OutputPaths, []string{"stdout"}) || !slices.Equal(opts.Log.ErrorOutputPaths, []string{"stderr"}) {
+					t.Fatal("development Collection logging must start without provisioning a host directory")
+				}
+				baselog.New(opts.Log)
+			}
 			prepareDelegatedSubjectContract(t, name, opts.DelegatedSubject)
 			stubSecureTLSFiles(t, opts.SecureServing)
 			completeAndValidate(t, opts)
