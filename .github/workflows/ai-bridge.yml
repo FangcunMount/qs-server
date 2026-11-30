@@ -34,7 +34,9 @@ jobs:
           report="$RUNNER_TEMP/f06-mysql-native"
           mkdir "$report"
           binary="$RUNNER_TEMP/qs-retry-handoff"
-          go build -buildvcs=true -trimpath -o "$binary" ./scripts/maintenance/qs-retry-handoff
+          go build -buildvcs=true -trimpath \
+            -ldflags "-X github.com/FangcunMount/qs-server/pkg/version.GitCommit=$EXACT_MAIN" \
+            -o "$binary" ./scripts/maintenance/qs-retry-handoff
           go version -m "$binary" | grep -F "vcs.revision=$EXACT_MAIN" > "$report/binary-revision.txt"
           sha256sum "$binary" > "$report/binary.sha256"
           owner="f06-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${FIXTURE_VERSION//./-}"
