@@ -1,120 +1,25 @@
-name: M1 parallel developer startup and shutdown
+name: M1 native Make pipe fingerprint
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  quickstart:
+  make-pipe:
     if: github.ref == 'refs/heads/codex/m1-current-main-developer-start-20261130'
     runs-on: ubuntu-24.04
-    timeout-minutes: 36
-    strategy:
-      fail-fast: false
-      matrix:
-        startup: [quick, individual]
-    env:
-      GOWORK: 'off'
-      GOMAXPROCS: '4'
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v6
         with:
-          path: diagnostic
           persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          ref: 6574fb6dbaa66a62bbe64a2494ac5af30e58ab2d
-          path: qs-source
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: FangcunMount/iam
-          ref: dccb397811b1737c2472ff41a805ee449dbad089
-          path: iam-source
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: FangcunMount/infra
-          ref: 982ad74b8f4f64cc88436ba1ec440332e1afe158
-          path: infra-source
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: 1.25.12
-          cache-dependency-path: |
-            qs-source/go.sum
-            iam-source/go.sum
-      - name: Prepare local clients and isolated dependency images
-        shell: bash
+          fetch-depth: 0
+      - name: Trace the two exact Makefiles and output pipes
         run: |
           set -euo pipefail
-          if ! command -v mysql >/dev/null || ! command -v redis-cli >/dev/null; then
-            sudo -n apt-get update -qq
-            sudo -n apt-get install -y -qq mysql-client redis-tools
-          fi
-          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
-          printf '%s\n' "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          python3 -m venv "$RUNNER_TEMP/m1-fixture-venv"
-          "$RUNNER_TEMP/m1-fixture-venv/bin/pip" -q install PyYAML==6.0.2
-          mongo='mongo@sha256:a8f480ae7d56f04302f9eb2e00ac2e41f7bbb7ff040730bbdc3a008d6b1fd50c'
-          docker pull --platform linux/amd64 --quiet "$mongo"
-          docker pull --platform linux/amd64 --quiet mysql:8.4.13
-          docker pull --platform linux/amd64 --quiet redis@sha256:db5f4f7bb77caf012de2902f3b4667ff020a9e6b67e4216a027b58f72ba90eb4
-          cli=$(docker create --network none "$mongo")
-          trap 'docker rm -v "$cli" >/dev/null' EXIT
-          mkdir "$RUNNER_TEMP/m1-bin"
-          docker cp "$cli:/usr/bin/mongosh" "$RUNNER_TEMP/m1-bin/mongosh"
-          "$RUNNER_TEMP/m1-bin/mongosh" --version
-          printf '%s\n' "$RUNNER_TEMP/m1-bin" >> "$GITHUB_PATH"
-          cd "$GITHUB_WORKSPACE/infra-source"
-          bash scripts/rocketmq/fetch-release.sh > "$RUNNER_TEMP/m1-broker-fetch.log" 2>&1
-          docker build --platform linux/amd64 --label org.fangcunmount.m1.fixture=m1-current-hosted \
-            --iidfile "$RUNNER_TEMP/m1-broker-image" --file components/rocketmq/Dockerfile components/rocketmq
-      - name: Run the exact developer entry points against real isolated dependencies
-        shell: bash
-        env:
-          M1_STARTUP_MODE: ${{ matrix.startup }}
-          M1_QS_SOURCE: ${{ github.workspace }}/qs-source
-          M1_IAM_SOURCE: ${{ github.workspace }}/iam-source
-          M1_INFRA_SOURCE: ${{ github.workspace }}/infra-source
-        run: |
-          set -euo pipefail
-          umask 077
-          fixture="$GITHUB_WORKSPACE/diagnostic/scripts/testing/m1-exact-main-dev-fixture"
-          report="$RUNNER_TEMP/m1-review"
-          mkdir "$report"
-          M1_BROKER_IMAGE=$(cat "$RUNNER_TEMP/m1-broker-image")
-          export M1_BROKER_IMAGE
-          if "$RUNNER_TEMP/m1-fixture-venv/bin/python" -B "$fixture/run.py" \
-              > "$report/phases.txt" 2> "$RUNNER_TEMP/m1-fixture.stderr"; then
-            code=0
-          else
-            code=$?
-          fi
-          if [[ -s "$fixture/receipt.json" ]]; then
-            jq '{qs_source,iam_source,source,mysql_version,qs_schema_pair,qs_ready,qs_owned_processes_shutdown,
-                 qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,qs_listener_and_pid_files_released,
-                 qs_process_observations,qs_readiness_failure,qs_process_logs,
-                 qs_api_shutdown_events,qs_api_expected_database_resources,
-                 collection_log_sinks_from_source,
-                 actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
-                 startup_mode,qs_manual_launch_order,binary_sha256,"qs-quick-start","qs-manual-check-infra","qs-manual-build-all",
-                 "qs-manual-run-apiserver","qs-manual-run-collection","qs-manual-run-worker",
-                 "qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
-              "$fixture/receipt.json" > "$report/receipt.json"
-            jq -r '{qs_source,qs_actual_exit_codes,qs_api_shutdown_stages,qs_api_database_shutdown,compose_down}' "$report/receipt.json"
-          fi
-          if [[ "$code" != 0 ]]; then
-            if [[ -s "$report/receipt.json" ]]; then
-              jq '{qs_ready,qs_readiness_failure,qs_process_logs,compose_down}' "$report/receipt.json"
-            fi
-            sed -nE '/^(AssertionError:|RuntimeError:|TimeoutError:|KeyError:|OSError:|ChildProcessError:)/p' \
-              "$RUNNER_TEMP/m1-fixture.stderr" > "$report/failure.txt"
-            cat "$report/failure.txt"
-          fi
-          exit "$code"
+          git show cff882a3b90aeac61fe1ae2caeb9f514adbaa3a9:Makefile > "$RUNNER_TEMP/original.Makefile"
+          git show 6574fb6dbaa66a62bbe64a2494ac5af30e58ab2d:Makefile > "$RUNNER_TEMP/candidate.Makefile"
+          python3 -B scripts/testing/m1-make-pipe-fixture/probe.py "$RUNNER_TEMP/original.Makefile" "$RUNNER_TEMP/candidate.Makefile" | tee "$RUNNER_TEMP/make-pipe.json"
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
-          name: m1-exact-main-developer-receipt-${{ matrix.startup }}
-          path: ${{ runner.temp }}/m1-review/
-          retention-days: 14
+          name: m1-make-pipe-trace
+          path: ${{ runner.temp }}/make-pipe.json
