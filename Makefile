@@ -97,6 +97,7 @@ COLOR_RED := \033[31m
 .PHONY: help version debug
 .PHONY: build build-all build-apiserver build-collection build-worker build-maintenance clean
 .PHONY: run run-all run-apiserver run-collection run-worker
+.PHONY: launch-apiserver launch-collection launch-worker
 .PHONY: stop stop-all stop-apiserver stop-collection stop-worker
 .PHONY: restart restart-all restart-apiserver restart-collection restart-worker
 .PHONY: status status-all status-apiserver status-collection status-worker
@@ -426,6 +427,14 @@ run-all: check-infra ## 启动所有服务（先检查基础设施）
 	@$(MAKE) status-all
 
 run-apiserver: ## 启动 API 服务器
+run-collection: ## 启动 Collection 服务器
+run-worker: ## 启动 Worker 服务
+
+# Keep the background service outside the parallel Make jobserver.
+run-apiserver run-collection run-worker: run-%:
+	@$(MAKE) -j1 launch-$*
+
+launch-apiserver:
 	@echo "🚀 启动 qs-apiserver..."
 	@$(MAKE) create-dirs
 	@if [ -f $(PID_DIR)/apiserver.pid ]; then \
@@ -441,7 +450,7 @@ run-apiserver: ## 启动 API 服务器
 	@nohup ./$(APISERVER_BIN) --config=$(APISERVER_CONFIG) > $(LOG_DIR)/apiserver.log 2>&1 & echo $$! > $(PID_DIR)/apiserver.pid
 	@echo "✅ qs-apiserver 已启动 (PID: $$(cat $(PID_DIR)/apiserver.pid))"
 
-run-collection: ## 启动 Collection 服务器
+launch-collection:
 	@echo "🚀 启动 collection-server..."
 	@$(MAKE) create-dirs
 	@if [ -f $(PID_DIR)/collection.pid ]; then \
@@ -457,7 +466,7 @@ run-collection: ## 启动 Collection 服务器
 	@nohup ./$(COLLECTION_BIN) --config=$(COLLECTION_CONFIG) > $(LOG_DIR)/collection-server.log 2>&1 & echo $$! > $(PID_DIR)/collection.pid
 	@echo "✅ collection-server 已启动 (PID: $$(cat $(PID_DIR)/collection.pid))"
 
-run-worker: ## 启动 Worker 服务
+launch-worker:
 	@echo "🚀 启动 qs-worker..."
 	@$(MAKE) create-dirs
 	@if [ -f $(PID_DIR)/worker.pid ]; then \
