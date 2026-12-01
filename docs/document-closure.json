@@ -2,7 +2,7 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+    "sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
     "verified_on": "2026-12-01"
   },
   "status_policy": {
@@ -13537,7 +13537,7 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "source_sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
         "verified_on": "2026-12-01"
       },
       "fact_sources": [
@@ -14407,7 +14407,7 @@
       "owner": "tooling",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "source_sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
         "verified_on": "2026-12-01"
       },
       "fact_sources": [
@@ -15720,7 +15720,7 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "source_sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
         "verified_on": "2026-12-01"
       },
       "fact_sources": [
@@ -15825,7 +15825,7 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "source_sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
         "verified_on": "2026-12-01"
       },
       "fact_sources": [
@@ -15915,7 +15915,7 @@
       "owner": "infra",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "source_sha": "acb9cfb7554750a2801c2ba21f2c9be40df0b0f8",
         "verified_on": "2026-12-01"
       },
       "fact_sources": [
