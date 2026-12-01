@@ -430,9 +430,10 @@ run-apiserver: ## 启动 API 服务器
 run-collection: ## 启动 Collection 服务器
 run-worker: ## 启动 Worker 服务
 
-# Keep the background service outside the parallel Make jobserver.
+# Indirection keeps Make from passing jobserver descriptors to the launcher.
+DEV_LAUNCH_MAKE = $(MAKE)
 run-apiserver run-collection run-worker: run-%:
-	@$(MAKE) -j1 launch-$*
+	@$(DEV_LAUNCH_MAKE) -j1 launch-$*
 
 launch-apiserver:
 	@echo "🚀 启动 qs-apiserver..."
