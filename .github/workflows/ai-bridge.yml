@@ -1,4 +1,4 @@
-name: M1 separate developer startup steps and shutdown
+name: M1 parallel developer startup and shutdown
 on:
   workflow_dispatch:
 permissions:
@@ -8,6 +8,10 @@ jobs:
     if: github.ref == 'refs/heads/codex/m1-current-main-developer-start-20261130'
     runs-on: ubuntu-24.04
     timeout-minutes: 36
+    strategy:
+      fail-fast: false
+      matrix:
+        startup: [quick, individual]
     env:
       GOWORK: 'off'
       GOMAXPROCS: '4'
@@ -18,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: cff882a3b90aeac61fe1ae2caeb9f514adbaa3a9
+          ref: 6574fb6dbaa66a62bbe64a2494ac5af30e58ab2d
           path: qs-source
           persist-credentials: false
       - uses: actions/checkout@v6
@@ -68,6 +72,7 @@ jobs:
       - name: Run the exact developer entry points against real isolated dependencies
         shell: bash
         env:
+          M1_STARTUP_MODE: ${{ matrix.startup }}
           M1_QS_SOURCE: ${{ github.workspace }}/qs-source
           M1_IAM_SOURCE: ${{ github.workspace }}/iam-source
           M1_INFRA_SOURCE: ${{ github.workspace }}/infra-source
@@ -92,7 +97,7 @@ jobs:
                  qs_api_shutdown_events,qs_api_expected_database_resources,
                  collection_log_sinks_from_source,
                  actual_iam_connection,qs_public_catalog_read,two_bootstrap_notifications,invalid_redis_rejected,
-                 qs_manual_launch_order,binary_sha256,"qs-manual-check-infra","qs-manual-build-all",
+                 startup_mode,qs_manual_launch_order,binary_sha256,"qs-quick-start","qs-manual-check-infra","qs-manual-build-all",
                  "qs-manual-run-apiserver","qs-manual-run-collection","qs-manual-run-worker",
                  "qs-make-health","qs-make-stop-all",compose_down,existing_objects_unchanged}' \
               "$fixture/receipt.json" > "$report/receipt.json"
@@ -110,6 +115,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: m1-exact-main-developer-receipt
+          name: m1-exact-main-developer-receipt-${{ matrix.startup }}
           path: ${{ runner.temp }}/m1-review/
           retention-days: 14

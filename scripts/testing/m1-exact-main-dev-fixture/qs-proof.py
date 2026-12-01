@@ -5,7 +5,7 @@ import urllib.error
 import yaml
 
 qs = Path(os.environ['M1_QS_SOURCE']).resolve()
-qs_sha = 'cff882a3b90aeac61fe1ae2caeb9f514adbaa3a9'
+qs_sha = '6574fb6dbaa66a62bbe64a2494ac5af30e58ab2d'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
 
@@ -252,17 +252,25 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
         receipt['invalid_redis_rejected'] = dict(make_jobs=4,exit=error.returncode, seconds=round(time.monotonic()-start_check,2),
                                                   no_binaries_produced=True, no_process_started=True,
                                                   no_secret_in_output=True)
-        log_run('qs-manual-check-infra',args+['check-infra'],checkout,env)
-        log_run('qs-manual-build-all',args+['build-all'],checkout,env,timeout=700)
+        startup = os.environ['M1_STARTUP_MODE']
+        assert startup in ('quick', 'individual')
+        receipt['startup_mode'] = startup
+        if startup == 'quick':
+            log_run('qs-quick-start',args+['-j4','quick-start'],checkout,env,timeout=700)
+        else:
+            log_run('qs-manual-check-infra',args+['check-infra'],checkout,env)
+            log_run('qs-manual-build-all',args+['build-all'],checkout,env,timeout=700)
+            assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
         receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
-        assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
         receipt['qs_ready'] = ready = {}
-        receipt['qs_manual_launch_order'] = launch_order = []
+        if startup == 'individual':
+            receipt['qs_manual_launch_order'] = []
         for role,(target,_,port,path) in roles.items():
-            log_run('qs-manual-run-'+target,args+['run-'+target],checkout,env)
-            for later_role, item in roles.items():
-                if later_role != role and later_role not in launch_order:
-                    assert not (checkout/'tmp/pids'/f'{item[0]}.pid').exists(), later_role
+            if startup == 'individual':
+                log_run('qs-manual-run-'+target,args+['-j4','run-'+target],checkout,env)
+                for later_role, item in roles.items():
+                    if later_role != role and later_role not in ready:
+                        assert not (checkout/'tmp/pids'/f'{item[0]}.pid').exists(), later_role
             # Reading procfs across nohup's exec can briefly mix the two process images.
             ownership_deadline = time.monotonic() + 2
             while not owned_pid(role):
@@ -289,7 +297,8 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
                     time.sleep(.25)
             else:
                 raise RuntimeError(f'owned {role} readiness deadline')
-            launch_order.append(role)
+            if startup == 'individual':
+                receipt['qs_manual_launch_order'].append(role)
         assert all(owned_pid(role) for role in roles)
         log_run('qs-make-health',args+['health'],checkout,env)
         jwks_status,jwks=fetch(iam_http,'/.well-known/jwks.json')
