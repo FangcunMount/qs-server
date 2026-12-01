@@ -2,8 +2,8 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-    "verified_on": "2026-11-30"
+    "sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+    "verified_on": "2026-12-01"
   },
   "status_policy": {
     "doc_status": [
@@ -13537,8 +13537,8 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-        "verified_on": "2026-11-30"
+        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "verified_on": "2026-12-01"
       },
       "fact_sources": [
         {
@@ -14407,8 +14407,8 @@
       "owner": "tooling",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-        "verified_on": "2026-11-30"
+        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "verified_on": "2026-12-01"
       },
       "fact_sources": [
         {
@@ -15720,8 +15720,8 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-        "verified_on": "2026-11-30"
+        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "verified_on": "2026-12-01"
       },
       "fact_sources": [
         {
@@ -15825,8 +15825,8 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-        "verified_on": "2026-11-30"
+        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "verified_on": "2026-12-01"
       },
       "fact_sources": [
         {
@@ -15915,8 +15915,8 @@
       "owner": "infra",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "fcf5f16e5eec10d72a8b5beb571fa67cf64a372c",
-        "verified_on": "2026-11-30"
+        "source_sha": "66ce2c84d3cd2a23108c0dd44e4c8f7962bf911e",
+        "verified_on": "2026-12-01"
       },
       "fact_sources": [
         {
