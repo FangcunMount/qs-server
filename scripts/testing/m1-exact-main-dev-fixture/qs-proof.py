@@ -5,7 +5,7 @@ import urllib.error
 import yaml
 
 qs = Path(os.environ['M1_QS_SOURCE']).resolve()
-qs_sha = '6574fb6dbaa66a62bbe64a2494ac5af30e58ab2d'
+qs_sha = '2ef0139f61e51d7baf158b45f0cbdcc8d921a0ff'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
 
@@ -85,7 +85,10 @@ def issue_service_tls(directory):
 
 def log_run(name, argv, cwd, env, timeout=90):
     started = time.monotonic()
-    child = subprocess.run(argv,cwd=cwd,env=env,text=True,capture_output=True,timeout=timeout)
+    try:
+        child = subprocess.run(argv,cwd=cwd,env=env,text=True,capture_output=True,timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f'{name} did not return within {timeout}s') from None
     (receipt_dir/f'{name}.log').write_text(child.stdout+child.stderr)
     receipt[name]={'exit':child.returncode,'seconds':round(time.monotonic()-started,2)}
     if child.returncode:

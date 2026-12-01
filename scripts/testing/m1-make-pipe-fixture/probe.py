@@ -23,14 +23,8 @@ def fds(pid):
     return result
 
 
-def exercise(source, kind):
+def exercise(source):
     text = source.read_text()
-    if kind == 'null-stdin':
-        assert text.count(' > $(LOG_DIR)/apiserver.log 2>&1') == 1
-        text = text.replace(' > $(LOG_DIR)/apiserver.log 2>&1',' </dev/null > $(LOG_DIR)/apiserver.log 2>&1')
-    if kind == 'nonrecursive':
-        assert text.count('@$(MAKE) -j1 launch-$*') == 1
-        text = text.replace('@$(MAKE) -j1 launch-$*','@make -j1 launch-$*')
     with TemporaryDirectory(prefix='m1-make-pipe-') as location:
         root = Path(location)
         (root/'Makefile').write_text(text)
@@ -54,7 +48,11 @@ def exercise(source, kind):
             trace['initial_make_exit'] = child.poll()
             trace['stdout'] = out.decode(errors='replace')
             trace['stderr'] = err.decode(errors='replace')
+            deadline = time.monotonic() + 3
+            while not (root/'fixture-ready').exists() and time.monotonic() < deadline:
+                time.sleep(.05)
             trace['fixture_ready'] = (root/'fixture-ready').exists()
+            assert trace['fixture_ready']
             pid = int((root/'tmp/pids/apiserver.pid').read_text())
             assert (Path('/proc')/str(pid)/'cwd').resolve() == root
             assert b'./bin/qs-apiserver' in (Path('/proc')/str(pid)/'cmdline').read_bytes()
@@ -75,7 +73,10 @@ def exercise(source, kind):
         return trace
 
 
-base, candidate = (Path(p) for p in sys.argv[1:])
-print(json.dumps({'make':subprocess.check_output(['/usr/bin/make','--version'],text=True).splitlines()[0],
-                  'cases':{kind:exercise(path,kind) for kind,path in [('original',base),('candidate',candidate),
-                                                                   ('null-stdin',candidate),('nonrecursive',candidate)]}},indent=2))
+original, rejected, corrected = (Path(p) for p in sys.argv[1:])
+cases = {kind:exercise(path) for kind,path in [('original',original),('rejected',rejected),('corrected',corrected)]}
+print(json.dumps({'make':subprocess.check_output(['/usr/bin/make','--version'],text=True).splitlines()[0], 'cases':cases},indent=2))
+assert cases['rejected']['timeout'] and cases['rejected']['after_cleanup'][0] == 0
+assert {fd for fd in cases['rejected']['fixture_fds'].values() if fd.startswith('pipe:')}
+assert not cases['corrected']['timeout'] and cases['corrected']['initial_make_exit'] == 0
+assert not any(fd.startswith('pipe:') for fd in cases['corrected']['fixture_fds'].values())
