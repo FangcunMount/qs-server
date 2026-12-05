@@ -37,7 +37,8 @@ def verify_fault(messages, diagnostic, *, legacy):
     assert {'redis/profile/meta_cache', 'redis/profile/static_cache'} <= failures.keys()
     for name in ('meta_cache', 'static_cache'):
         assert 'failed to send closeNotify' in failures['redis/profile/' + name]['error']
-    merged = [row.get('message', '') for row in objects(messages) if isinstance(row, dict)]
+    records = [row for row in objects(messages) if isinstance(row, dict)]
+    merged = [row.get('message', '') for row in records]
     resources = ('redis/profile/meta_cache', 'redis/profile/static_cache')
 
     def contains_both_errors(message):
@@ -45,11 +46,17 @@ def verify_fault(messages, diagnostic, *, legacy):
 
     assert any(msg.startswith('Failed to close database connections:') and contains_both_errors(msg)
                for msg in merged), 'missing combined database shutdown error'
-    repaired_marker = 'transaction host shutdown incomplete or failed'
-    repaired_reported = any(msg.startswith(repaired_marker) for msg in merged)
+    receipts = {row.get('resource', row.get('stage')): row.get('result') for row in records
+                if row.get('event') == 'qs_apiserver_shutdown/v1'}
     if legacy:
-        assert not repaired_reported, 'unexpected repaired transaction host shutdown failure in legacy output'
-        assert any(msg.startswith('Failed to run prepared server:') and contains_both_errors(msg)
-                   for msg in merged), 'missing combined error from the legacy prepared server'
+        assert not receipts, 'legacy API unexpectedly emitted v1 shutdown receipts'
     else:
-        assert repaired_reported, 'missing repaired transaction host shutdown failure'
+        assert {name for name, result in receipts.items() if result == 'failed'} == set(resources)
+
+    # Both binaries can exit from the signal handler or return the error from
+    # the prepared server. The image identity and v1 receipts distinguish them.
+    signal_exit = any(row.get('message') == 'transaction host shutdown incomplete or failed'
+                      and type(row.get('exit_code')) is int and row['exit_code'] == 1 for row in records)
+    prepared_exit = any(msg.startswith('Failed to run prepared server:') and contains_both_errors(msg)
+                        for msg in merged)
+    assert signal_exit or prepared_exit, 'missing failure from the signal handler or prepared server'
