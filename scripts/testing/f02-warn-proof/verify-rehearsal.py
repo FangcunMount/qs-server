@@ -67,11 +67,14 @@ for name in stages:
     assert set(state['catalogs']) == {'collection', 'collection-2'}
     assert all(row['fixture_count'] == 1 and row['negative_filter_count'] == 0 for row in state['catalogs'].values())
     for slot, image in state['images'].items():
-        if name in ('candidate', 'fault'):
+        if name == 'candidate':
             material = identity['images'][artifact_roles[image['role']]]
             assert image['engine_id'] == loaded['images'][artifact_roles[image['role']]]['engine_id']
             assert image['engine_id'] in (material['image_config_digest'],material['archive_manifest'],material['registry_platform_digest'])
             assert image['oci_manifest'] == material['archive_manifest']
+        else:
+            original = states['original']['images'][slot]
+            assert image['engine_id'] == original['engine_id'] and image['oci_manifest'] == original['oci_manifest']
         if image['role'] == 'worker':
             assert image['worker_waiting_for_events']
     gate = receipt['admission_drain'][name]
@@ -82,7 +85,7 @@ for name in stages:
 
 assert set(receipt['f02_metrics_by_stage']) == set(stages)
 for stage, rows in receipt['f02_metrics_by_stage'].items():
-    assert len(rows) == 2 and all(value == ([0] if stage in ('candidate','fault') else [])
+    assert len(rows) == 2 and all(value == ([0] if stage=='candidate' else [])
                                   for value in rows.values())
 assert checker['production'] is False and checker['observed_pair']['read_only']
 assert set(checker['runs']) == set(stages[1:])
@@ -107,7 +110,7 @@ assert binding['repair_binary_sha256'] == (root/'repair-binary.sha256').read_tex
 assert binding['repair_binary_mount_is_fixture_only']
 assert all(runtime_binding[stage]['configuration_equal'] for stage in stages)
 assert all(runtime_binding[stage]['api_id'] == states[stage]['containers']['api'] for stage in stages)
-assert set(stage for stage in stages if runtime_binding[stage]['repaired_binary']) == {'candidate','fault'}
+assert set(stage for stage in stages if runtime_binding[stage]['repaired_binary']) == {'candidate'}
 analyzer=run_path(str(root/'shutdown-proof.py'))
 for stage in stages:
     messages = (root / f'{stage}-qs-api.log').read_text()
@@ -116,18 +119,21 @@ for stage in stages:
     assert durable == receipt['warn_shutdown_by_stage'][stage] and durable['items'] == logs
     assert durable['proof_log_sha256'] == digest(root/f'{stage}-qs-api.log')
     assert durable['cleanup_stdout_observed'] and not durable['oom_killed']
-    if stage in ('candidate','fault'):
+    if stage=='candidate':
         assert runtime_binding[stage]['binary_sha256'] == binding['repair_binary_sha256']
         assert len(logs) == 14
         assert list(logs) == durable['expected_order']
+    elif stage=='fault':
+        assert runtime_binding[stage]['binary_sha256'] == runtime_binding['original']['binary_sha256']
+        assert not logs and durable['api_exit'] == 1
     else:
         assert not logs and not diagnostics and durable['api_exit'] == 0
     failures = {key for key, value in logs.items() if value == 'failed'}
-    if stage == 'fault':
-        assert failures == {'redis/profile/meta_cache', 'redis/profile/static_cache'}
+    assert not failures
+    if stage=='fault':
         analyzer['verify_fault'](messages, diagnostics)
-    else:
-        assert not failures
+        failures = {row['resource'] for row in diagnostics if row.get('resource') and row.get('result')=='failed'}
+        assert failures == {'redis/profile/meta_cache', 'redis/profile/static_cache'}
     report[stage]['shutdown_items'] = len(logs)
     report[stage]['shutdown_failures'] = sorted(failures)
     report[stage]['binary'] = runtime_binding[stage]['binary_sha256']

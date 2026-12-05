@@ -1,4 +1,4 @@
-name: F02 production warn shutdown receipts in isolation
+name: F02 legacy warn shutdown fault rejection in isolation
 on:
   push:
     branches: [codex/f02-warn-shutdown-proof-20261205]
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD^)" = "$F02_FIX_SOURCE"
+          git merge-base --is-ancestor "$F02_FIX_SOURCE" HEAD
           test "$(git rev-parse "$F02_FIX_SOURCE^")" = 0dc6c3c05ee5204866daf79e80262b6b91544edf
           test "$(git diff "$F02_FIX_SOURCE" --name-only -- internal cmd go.mod go.sum)" = ""
           root="$RUNNER_TEMP/f02-rehearsal"

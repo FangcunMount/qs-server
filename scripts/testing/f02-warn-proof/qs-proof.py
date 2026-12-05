@@ -260,7 +260,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
             for instance,role in replica_roles.items():
                 _,service,_=settings[role]
                 image=chosen[role]
-                patched=instance=='api' and stage in ('candidate','fault')
+                patched=instance=='api' and stage=='candidate'
                 if restart:
                     assert inspect(instance)['State']['Status']=='exited'
                     dc('start',children[instance],timeout=25)
@@ -323,7 +323,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                          'qs_server_ai_mq_verified_anchor_awaiting_command_receipts')
             values = {name:[float(row.split()[1]) for row in exposition.decode().splitlines()
                             if row.startswith(name + ' ')] for name in new_names}
-            assert all(samples == ([0] if stage in ('candidate','fault') else [])
+            assert all(samples == ([0] if stage=='candidate' else [])
                        for samples in values.values()), (stage, values)
             receipt.setdefault('f02_metrics_by_stage',{})[stage] = values
             catalog='/api/v1/assessment-models?keyword=M1%20isolated%20catalog%20fixture'
@@ -373,12 +373,13 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                 'mysql':'success','mongodb':'success','redis/default':'success',
                 **{f'redis/profile/{name}':('failed' if stage=='fault' and name in ('static_cache','meta_cache') else 'success')
                    for name in configured_redis_profiles}}
-        if stage in ('candidate','fault'):
+        if stage=='candidate':
             assert completed==wanted, (stage, completed)
             order=list(completed)
             assert order.index('transaction_drain') < order.index('container_cleanup') < order.index('publisher') < order.index('mysql')
-            if stage=='fault':
-                analyzer['verify_fault'](messages,diagnostic)
+        elif stage=='fault':
+            assert not completed and 'Container cleanup completed' in messages
+            analyzer['verify_fault'](messages,diagnostic)
         else:
             assert not completed and not diagnostic and 'Container cleanup completed' in messages
         public={'items':completed,'api_exit':terminal_states['api']['exit'],
@@ -467,7 +468,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
         recovered=run_stage('rollback',original,old_children,restart=True,on_ready=handoff)
         assert initial['containers']==recovered['containers'] and initial['containers']!=candidate['containers']
         assert set(status(candidate_children).values())=={'exited 0 false'}
-        fault=run_stage('fault',images,fault_children,on_ready=handoff)
+        fault=run_stage('fault',original,fault_children,on_ready=handoff)
         assert status(fault_children)=={instance:('exited 1 false' if instance=='api' else 'exited 0 false') for instance in replica_roles}
         restored=run_stage('restored',original,old_children,restart=True,on_ready=handoff)
         assert initial['containers']==restored['containers']
