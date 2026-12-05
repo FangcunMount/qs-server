@@ -23,7 +23,7 @@ selection=$(printf '%s\n' "$inventory" | awk -F'|' '
   $5 ~ /^[Tt][Rr][Uu][Ee]$/ { next }
   $2 == "qs-apiserver" { print "api", "legacy", $1; next }
   $3 == "qs-collection" && $4 == "server" { print "collection", "legacy", $1; next }
-  $3 !~ /^qs-m5-[a-f0-9]+(-r[0-9]+)?-(apiserver|collection)$/ { next }
+  $3 !~ /^qs-m5-[a-f0-9]+(-r([0-9]+|[0-9]{8}t[0-9]{6}z))?-(apiserver|collection)$/ { next }
   {
     generation = $3
     sub(/-(apiserver|collection)$/, "", generation)
