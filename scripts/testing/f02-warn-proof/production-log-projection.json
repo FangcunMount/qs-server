@@ -1,0 +1,40 @@
+{
+  "configuration_sha256": "dffc348f4673c2215c5907819b218a637a67b20d7dc0b3650dbf731dd5b009f6",
+  "log": {
+    "compress": true,
+    "development": false,
+    "disable-caller": true,
+    "disable-stacktrace": true,
+    "enable-color": false,
+    "enable-level-output": true,
+    "enable-time-rotation": true,
+    "format": "json",
+    "level": "warn",
+    "level-output-mode": "duplicate",
+    "level-output-paths": {
+      "all": [
+        "stdout",
+        "/data/logs/qs/qs-apiserver.log"
+      ],
+      "error": [
+        "stderr",
+        "/data/logs/qs/qs-apiserver-error.log"
+      ]
+    },
+    "max-age": 30,
+    "max-backups": 10,
+    "max-size": 100,
+    "name": "qs-apiserver",
+    "time-rotation-format": "2006-01-02"
+  },
+  "redis_profiles": [
+    "lock_cache",
+    "meta_cache",
+    "object_cache",
+    "ops_runtime",
+    "query_cache",
+    "rank_cache",
+    "sdk_cache",
+    "static_cache"
+  ]
+}

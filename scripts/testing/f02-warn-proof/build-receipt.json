@@ -1,0 +1,39 @@
+{
+  "source": "0dc6c3c05ee5204866daf79e80262b6b91544edf",
+  "run": 47481741408,
+  "conclusion": "failure",
+  "services": {
+    "apiserver": {
+      "job": 145554145165,
+      "registry_ref": "ghcr.io/fangcunmount/qs-apiserver@sha256:c874b1a81a21f0addfec2185a04a41ab4864a665d63903fbf2c93cc15696971a",
+      "config": "sha256:62858c38cf01f0a60423d4ff9a55efe3e46749ef67525ec8047d310023ef726a",
+      "platform_descriptor": "sha256:a460255b45d16104fddc520c1ef9b26eddfcafb76db96ea146cb3ea3a44fdcb4",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "acr_attestation_error": true,
+      "original_log_sha256": "b17349366b0e23f0afaf1e85e7684a8518cb020eeebe77ef56110ab62f97c869"
+    },
+    "collection": {
+      "job": 145554145187,
+      "registry_ref": "ghcr.io/fangcunmount/qs-collection-server@sha256:30b73dfdabe3d8a4b0a51b5941fa9a648d9b5ed636ff9bb1e1cefee0c71740fa",
+      "config": "sha256:70adfb9c43323d31b653d48689dc58b603f3bb5766cde07bdce56ed93a39ad11",
+      "platform_descriptor": "sha256:297fd87d83cfda8023a432b3c6c019c70816dc4ff3ae60c5d49e25417cf4ce87",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "acr_attestation_error": true,
+      "original_log_sha256": "15591ef1bc05140b4d90b0a4e65645276ace63585dfda225ba05c8385bf70414"
+    },
+    "worker": {
+      "job": 145554145123,
+      "registry_ref": "ghcr.io/fangcunmount/qs-worker@sha256:bfee6ddd047c034b38df8b880564b12aca16fa779718b5ce8a3f70671efcef10",
+      "config": "sha256:21c35c28fd5b4e2646c864c9d6c1f302042f54695dead2409625aa48de81c1cf",
+      "platform_descriptor": "sha256:c49e88da9b68580a97e5391346f0746eebbe1bffe20b22bb927df4692f085d90",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "acr_attestation_error": true,
+      "original_log_sha256": "0b034d53d363e5716433b18e4e931c4e8131be91c295f4c1aee26f5241b4ac42"
+    }
+  },
+  "qualification_registry": "ghcr.io",
+  "production_deployed": false
+}

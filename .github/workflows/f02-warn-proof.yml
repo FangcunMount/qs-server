@@ -1,0 +1,103 @@
+name: F02 production warn shutdown receipts in isolation
+on:
+  push:
+    branches: [codex/f02-warn-shutdown-proof-20261205]
+    paths:
+      - .github/workflows/f02-warn-proof.yml
+      - scripts/testing/f02-warn-proof/**
+permissions:
+  contents: read
+  packages: read
+  actions: read
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      F02_EXPORT_RUN: '47482446705'
+      F02_EXPORT_HEAD: '71373f9ccd95498e45de8510a2a69464df09648c'
+      F02_LOAD_IMAGES: 'yes'
+      F02_FIX_SOURCE: '28d611379feb896247b6fd9db3c2ab17bba78023'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.12'
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify original ZIPs and reload exact candidate images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          mkdir "$work"
+          cp scripts/testing/f02-warn-proof/* "$work/"
+          python3 -B "$work/fetch-images.py"
+      - name: Build the pinned repair binary for the isolated fixture
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD^)" = "$F02_FIX_SOURCE"
+          test "$(git rev-parse "$F02_FIX_SOURCE^")" = 0dc6c3c05ee5204866daf79e80262b6b91544edf
+          test "$(git diff "$F02_FIX_SOURCE" --name-only -- internal cmd go.mod go.sum)" = ""
+          root="$RUNNER_TEMP/f02-rehearsal"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOMAXPROCS=2 GOWORK=off go build -p 2 -trimpath -buildvcs=false \
+            -ldflags "-X github.com/FangcunMount/qs-server/pkg/version.GitCommit=$F02_FIX_SOURCE" \
+            -o "$root/qs-apiserver-repair" ./cmd/qs-apiserver
+          chmod 0555 "$root/qs-apiserver-repair"
+          sha256sum "$root/qs-apiserver-repair" | cut -d ' ' -f 1 > "$root/repair-binary.sha256"
+          echo "$F02_FIX_SOURCE" > "$root/repair-source.txt"
+      - name: Prepare disposable Broker and database fixtures
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2 cryptography==46.0.3
+          bash "$RUNNER_TEMP/f02-rehearsal/prepare-support.sh" "$RUNNER_TEMP/f02-rehearsal"
+      - name: Rehearse isolated six-instance drain, Checker handoff and rollback
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          export GOMAXPROCS=2
+          python3 -B "$work/render-plan.py"
+          python3 -B "$work/run.py" > "$work/runtime-stdout.json"
+          python3 -B "$work/verify-rehearsal.py"
+      - name: Retain scoped rehearsal receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qs-f02-warn-shutdown-proof-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/f02-rehearsal/receipt.json
+            ${{ runner.temp }}/f02-rehearsal/runtime-stdout.json
+            ${{ runner.temp }}/f02-rehearsal/production-log-projection.json
+            ${{ runner.temp }}/f02-rehearsal/shutdown-*.json
+            ${{ runner.temp }}/f02-rehearsal/repair-*.sha256
+            ${{ runner.temp }}/f02-rehearsal/repair-source.txt
+            ${{ runner.temp }}/f02-rehearsal/*-qs-api.log
+            ${{ runner.temp }}/f02-rehearsal/execution-package/*.json
+            ${{ runner.temp }}/f02-rehearsal/hosted-iam/verification.json
+            ${{ runner.temp }}/f02-rehearsal/support-image-identities.json
+            ${{ runner.temp }}/f02-rehearsal/checker-receipt.json
+            ${{ runner.temp }}/f02-rehearsal/*-ready-*.json
+            ${{ runner.temp }}/f02-rehearsal/redis-fault-injected.json
+            ${{ runner.temp }}/f02-rehearsal/redis-tls-events.jsonl
+          if-no-files-found: warn
+          retention-days: 30
