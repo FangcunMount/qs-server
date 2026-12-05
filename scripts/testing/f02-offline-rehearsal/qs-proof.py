@@ -106,6 +106,8 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
     replica_roles={'api':'api','worker':'worker','worker-2':'worker','worker-3':'worker',
                    'collection':'collection','collection-2':'collection'}
     images={}
+    loaded_packs = json.loads((receipt_dir/'images-verified-and-loaded.json').read_bytes())
+    assert loaded_packs['source'] == qs_sha
     configured_redis_profiles=[]
     delegation=secrets.token_hex(40)
     for instance,role in replica_roles.items():
@@ -179,9 +181,9 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                     **{'use-ssl':True,'ssl-insecure-skip-verify':False})
             path=fixture/'api-fault.yaml'
             path.write_text(yaml.safe_dump(c)); path.chmod(0o644)
-        path=receipt_dir/'qs-images'/service/'verification.json'
-        images[role]=json.loads(path.read_text())
+        images[role]=loaded_packs['images'][service]
         assert images[role]['source']==qs_sha and images[role]['service']==service
+        assert images[role]['local_compose_reference']==f'm5-qualification/{service}:{qs_sha}'
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def fetch(port,path,limit=65536):
         with opener.open(f'http://127.0.0.1:{port}{path}',timeout=2) as response:
@@ -251,7 +253,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                     '--tmpfs','/home/www/logs:rw,nosuid,nodev,size=32m,uid=2000,gid=2000,mode=0700',
                     '--tmpfs','/data/logs/qs:rw,nosuid,nodev,size=32m,uid=2000,gid=2000,mode=0700',
                     *(['--env','SSL_CERT_FILE=/fixture/broker-ca.crt'] if instance=='api' and stage=='fault' else []),
-                    image.get('local_compose_reference',image['engine_id']),f'--config=/fixture/{"api-fault" if instance=="api" and stage=="fault" else instance}.yaml')
+                    image['local_compose_reference'],f'--config=/fixture/{"api-fault" if instance=="api" and stage=="fault" else instance}.yaml')
                 state=inspect(instance)
                 assert state['HostConfig']['NetworkMode']==f'container:{broker_id}' and state['HostConfig']['ReadonlyRootfs']
                 assert state['Config']['Entrypoint']==[f'/app/{service}'] and state['Config']['User']=='www'
@@ -407,6 +409,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                 '--entrypoint','/bin/sh',old['Id'],'-ec',f'sha256sum /app/{service}').split()[0]
         assert re.fullmatch('[0-9a-f]{64}',blob)
         original[role]={'engine_id':old['Id'],'oci_manifest':item['production_engine_id'],
+                        'local_compose_reference':item['archive_tag'],
                         'runtime_files':{f'/app/{service}':blob}}
     checker_scope = globals().copy()
     exec(compile((receipt_dir/'checker-proof.py').read_text(), 'checker-proof.py', 'exec'),checker_scope)
