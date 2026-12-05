@@ -1363,6 +1363,9 @@ jobs:
       - name: Validate worker governance convergence gate
         run: bash scripts/cd/test-verify-worker-governance.sh
 
+      - name: Validate ServerA QS health check layouts
+        run: bash scripts/cd/test-verify-servera-qs-health.sh
+
       - name: Validate public observability convergence gate
         run: bash scripts/cd/test-verify-observability-nginx.sh
 
