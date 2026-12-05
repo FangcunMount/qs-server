@@ -69,7 +69,8 @@ func TestMQSnapshotCommittedStateWithoutSettlementOrInventedHistory(t *testing.T
 	writer, err := db.BeginTx(t.Context(), nil)
 	mustMQ(t, err)
 	defer writer.Rollback()
-	mustMQ(t, insert(writer, uuid.NewString(), "", past))
+	pendingID := uuid.NewString()
+	mustMQ(t, insert(writer, pendingID, "", past))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	before, err := MessagingSnapshot(ctx, db)
@@ -121,6 +122,26 @@ func TestMQSnapshotCommittedStateWithoutSettlementOrInventedHistory(t *testing.T
 		_, err = db.Exec(change.restore)
 		mustMQ(t, err)
 	}
+	// Keep a terminal historical row with no transaction archive alongside a
+	// currently pending command whose witness conflicts and four verified rows.
+	historicalID := uuid.NewString()
+	_, err = db.Exec(`INSERT INTO ai_messaging_operations(command_id,kind,body_sha256,organization_id,
+		subject_id,resource_id,aggregate_key,aggregate_sequence,decision,created_at)
+		VALUES(?,1,?,1,'fixture',?,?,1,'accepted',?)`, historicalID, strings.Repeat("a", 64), historicalID, historicalID, past)
+	mustMQ(t, err)
+	pendingKey := sha256.Sum256([]byte(pendingID))
+	_, err = db.Exec("UPDATE rm_tx_witness SET reference='conflicting-reference' WHERE execution_key=?", pendingKey[:])
+	mustMQ(t, err)
+	partialValues, coverage, err := ObserveMessagingSnapshotWithCoverage(t.Context(), db)
+	want := CommandReceiptCoverage{VerifiedCommands: 4, AwaitingReceipts: 2, UnverifiedAnchors: 2}
+	if err != ErrMessagingLedgerIntegrity || partialValues != nil || coverage == nil || *coverage != want {
+		t.Fatal("verified subset leaked unverified commands or supplied a full snapshot", partialValues, coverage, err)
+	}
+	_, err = db.Exec("DELETE FROM ai_messaging_operations WHERE command_id=?", historicalID)
+	mustMQ(t, err)
+	_, err = db.Exec("UPDATE rm_tx_witness SET reference='fixture-reference' WHERE execution_key=?", pendingKey[:])
+	mustMQ(t, err)
+
 	_, err = db.Exec("INSERT INTO ai_messaging_quarantine(wire_sha256,wire,code,attempts,first_seen_at,last_seen_at) VALUES(?,?,'identity_conflict',8,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", strings.Repeat("c", 64), []byte("untrusted fixture"))
 	mustMQ(t, err)
 	snapshot, err = MessagingSnapshot(t.Context(), db)
@@ -156,5 +177,9 @@ func TestMQSnapshotCommittedStateWithoutSettlementOrInventedHistory(t *testing.T
 	partial, gaps, err := ObserveMessagingSnapshot(t.Context(), db)
 	if err == nil || partial != nil || gaps != nil {
 		t.Fatal("failed snapshot exposed partial state", partial, gaps, err)
+	}
+	partial, coverage, err = ObserveMessagingSnapshotWithCoverage(t.Context(), db)
+	if err == nil || partial != nil || coverage != nil {
+		t.Fatal("failed query exposed a verified subset", partial, coverage, err)
 	}
 }
