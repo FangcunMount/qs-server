@@ -2,8 +2,8 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "65e53ce1022d069e32eed51a39b76efd516d612b",
-    "verified_on": "2026-11-26"
+    "sha": "660c4d59996accbb58a28831aab9598358c1aaf3",
+    "verified_on": "2026-11-30"
   },
   "status_policy": {
     "doc_status": [
@@ -15720,8 +15720,8 @@
       "owner": "runtime",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "49fcc7592804c1c67303db5e2515d066c28b892d",
-        "verified_on": "2026-11-09"
+        "source_sha": "660c4d59996accbb58a28831aab9598358c1aaf3",
+        "verified_on": "2026-11-30"
       },
       "fact_sources": [
         {
@@ -15785,6 +15785,12 @@
         "deployed_sha": null,
         "observed_at": null,
         "limitations": [
+          "2026-11-30 source-only review: both AuthZ shell entrypoints resolve the exact digest reference through the local Docker image store and require the original Git revision label. The previous reviewed source 2e804cc432fa4e87de81419b6e6d84c79f9bafe2 retains its own evidence. Both isolated shell contracts passed.",
+          "2026-11-29 covers existing and timestamped M5 deployment names in both isolated shell contracts. Production readback verified the current Compose project and service labels using the original read-only probe. Real subject changes and the action matrix remain separately approved.",
+          "2026-11-29 verifies the current main merge preview, shell contracts and three targeted Go packages. The two isolated IAM subjects still require separately approved setup; production matrix actions were not invoked.",
+          "2026-11-14 verifies the explicit provisioning shell contract against the current M5 runtime identity, current subject names, the original rollback entrypoint, and post-call drift. Production subject changes remain separately authorized.",
+          "2026-11-14 verifies MySQL TLS option propagation with an isolated MySQL 8.0.36 server. A trusted certificate with the wrong host is rejected. This does not imply production role fixtures are ready.",
+          "2026-11-10 source review covers read-only container selection and runtime identity checks. Prior global baseline 0ba3035e384efe46a1d2a2d3a2a9a851312d36e6 (2026-11-01) and this entry’s prior binding 9edd299cf51a44beab766efb50a978c6f05dbbae (2026-10-24) retain their original evidence. IAM subject setup and business acceptance remain separately tracked.",
           "Command-family implementation and local checks do not establish deployment or real operational acceptance.",
           "Current command routing and source documentation reviewed at 713b2651ba5a727f12eba1ec852f4859b9ec18f5; local race tests passed. Earlier live/native/production statements retain their original attribution; no current production execution or Docker/MySQL integration run is implied.",
           "AuthZ availability-probe followup retains prior current bindings as JSON: {\"source_baseline\": {\"sha\": \"713b2651ba5a727f12eba1ec852f4859b9ec18f5\", \"verified_on\": \"2026-10-18\"}, \"verified\": {\"source_sha\": \"713b2651ba5a727f12eba1ec852f4859b9ec18f5\", \"verified_on\": \"2026-10-18\"}}. Only the explicit missing-entrypoint status42 selects the old-image command. Generic exec/privilege errors, probe125 and command failure42 refuse without a legacy retry; fake-container shell contracts and ShellCheck passed. No real Docker or production operation occurred.",
