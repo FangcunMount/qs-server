@@ -2,8 +2,8 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "660c4d59996accbb58a28831aab9598358c1aaf3",
-    "verified_on": "2026-11-30"
+    "sha": "6d5804a6902e6510d8dbdb462745baa0a62448fe",
+    "verified_on": "2026-12-05"
   },
   "status_policy": {
     "doc_status": [
@@ -11059,6 +11059,14 @@
         "verified_on": "2026-10-31"
       },
       "fact_sources": [
+        {
+          "kind": "source",
+          "path": "internal/apiserver/infra/aibridge/messaging_observability.go"
+        },
+        {
+          "kind": "source",
+          "path": "internal/apiserver/infra/mysql/aibridge/messaging_observability.go"
+        },
         {
           "kind": "source",
           "path": "internal/apiserver/eventing/eventmessage/reference.go"
