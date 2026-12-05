@@ -10,6 +10,7 @@ import (
 	"github.com/FangcunMount/component-base/pkg/logger"
 	"github.com/FangcunMount/component-base/pkg/processruntime"
 	"github.com/FangcunMount/component-base/pkg/shutdown"
+	"github.com/FangcunMount/qs-server/internal/apiserver/shutdownreceipt"
 )
 
 type resourceLifecycleDeps struct {
@@ -140,22 +141,24 @@ func runProcessLifecycleDeps(deps processLifecycleDeps) error {
 		}
 	}
 	if deps.container.containerCleanup != nil {
-		if err := deps.container.containerCleanup(); err != nil {
+		err := deps.container.containerCleanup()
+		shutdownreceipt.Stage("container_cleanup", err)
+		if err != nil {
 			log.Errorw("API shutdown stage", "stage", "container_cleanup", "result", "failed", "error", err)
 			// A failed drain is not proof that dependency users stopped. Preserve
 			// host pools and return the actual error, including incomplete shutdown.
 			return err
 		}
-		log.Infow("API shutdown stage", "stage", "container_cleanup", "result", "success")
 	}
 	// The container first stops relays and drains standard Outbox publishes.
 	// The direct event publisher closes next.
 	if deps.resource.closePublisher != nil {
-		if err := deps.resource.closePublisher(); err != nil {
+		err := deps.resource.closePublisher()
+		shutdownreceipt.Stage("publisher", err)
+		if err != nil {
 			log.Errorw("API shutdown stage", "stage", "publisher", "result", "failed", "error", err)
 			return err
 		}
-		log.Infow("API shutdown stage", "stage", "publisher", "result", "success")
 	}
 	if deps.resource.closeDatabase != nil {
 		if err := deps.resource.closeDatabase(); err != nil {

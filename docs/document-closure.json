@@ -2,7 +2,7 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "172a4430423b2bdf05d7fea0e47709a3a64bb9d4",
+    "sha": "28d611379feb896247b6fd9db3c2ab17bba78023",
     "verified_on": "2026-12-05"
   },
   "status_policy": {
@@ -12121,8 +12121,8 @@
       "owner": "infra",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "0619ef7f1134126cdf01edbd4075c06b94e6db0e",
-        "verified_on": "2026-11-29"
+        "source_sha": "28d611379feb896247b6fd9db3c2ab17bba78023",
+        "verified_on": "2026-12-05"
       },
       "fact_sources": [
         {
@@ -12817,6 +12817,7 @@
         }
       ],
       "notes": [
+        "2026-12-05 source review of 28d611379. DatabaseManager.Close emits a versioned stdout receipt for each attempted close, including successes under warn logging. The reviewed change is confined to shutdown reporting. Migration startup, resources and tool behavior retain their source and evidence. Previous document binding 0619ef7f1134126cdf01edbd4075c06b94e6db0e on 2026-11-29 and previous global binding 172a4430423b2bdf05d7fea0e47709a3a64bb9d4 on 2026-12-05 are recorded here.",
         "2026-11-29 source review of 0619ef7f1. The CI delta adds only the ServerA health layout regression. The documented tool entry points and their CI steps remain unchanged. Previous source binding 65e53ce1022d069e32eed51a39b76efd516d612b on 2026-11-26 retained. Existing execution and production evidence keeps its original source binding.",
         "Reviewed the API shutdown follow-up 65e53ce10. The database bootstrap delta separates Redis pools and retains storage close errors. Reviewed migration startup, DDL policy and retained resource definitions at the new source. The previous verified binding was 49fcc7592804c1c67303db5e2515d066c28b892d on 2026-11-09. All existing verification and production records retain their original bindings.",
         "Source3cbe9a26d8b7f2b5c82bf3e64679368165a51c3e only adds fresh C native CI phase/strict21 once RUN/PASS and compiledSHA proof. Original A47/B37 embedded proof blocks are byte-equal to d0052672, metadata phase and production/offline protocols remain unchanged. This is source review of the changed CI fact source, not execution of new C21 or promotion of old command/native/production evidence.",
