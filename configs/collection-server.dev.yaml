@@ -255,8 +255,8 @@ log:
   disable-caller: true # 显示调用者信息
   disable-stacktrace: true # 显示堆栈跟踪
   development: true # 开发模式
-  output-paths: ["/data/logs/qs/collection-server.log", "stdout"]
-  error-output-paths: ["/data/logs/qs/collection-server-error.log", "stderr"]
+  output-paths: ["stdout"]
+  error-output-paths: ["stderr"]
   max-size: 100
   max-age: 7  # 开发环境保留 7 天
   max-backups: 3  # 开发环境保留 3 个备份
