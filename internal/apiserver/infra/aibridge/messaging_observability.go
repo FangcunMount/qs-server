@@ -28,6 +28,8 @@ func newMessagingCollector(db *sql.DB) *messagingCollector {
 		"recorded_payload_serve_storage_unavailable":    "Durably recorded local storage failures.",
 		"observation_available":                         "Whether the complete committed MQ state snapshot is available.",
 		"unverified_transaction_anchors":                "Observed active commands with missing or conflicting transaction anchors.",
+		"verified_anchor_commands":                      "Non-retired commands with matching committed transaction evidence; excludes unverified anchors.",
+		"verified_anchor_awaiting_command_receipts":     "Commands awaiting a terminal AI receipt within the verified anchor subset.",
 		"committed_commands":                            "Current commands with committed transaction evidence.",
 		"awaiting_command_receipts":                     "Current commands without an accepted or rejected AI receipt.",
 		"held_command_receipts":                         "Current commands whose latest admission receipt is held.",
@@ -54,9 +56,11 @@ func (c *messagingCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *messagingCollector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	values, unverifiedAnchors, err := store.ObserveMessagingSnapshot(ctx, c.db)
-	if unverifiedAnchors != nil {
-		ch <- prometheus.MustNewConstMetric(c.descriptions["unverified_transaction_anchors"], prometheus.GaugeValue, float64(*unverifiedAnchors))
+	values, coverage, err := store.ObserveMessagingSnapshotWithCoverage(ctx, c.db)
+	if coverage != nil {
+		ch <- prometheus.MustNewConstMetric(c.descriptions["unverified_transaction_anchors"], prometheus.GaugeValue, float64(coverage.UnverifiedAnchors))
+		ch <- prometheus.MustNewConstMetric(c.descriptions["verified_anchor_commands"], prometheus.GaugeValue, float64(coverage.VerifiedCommands))
+		ch <- prometheus.MustNewConstMetric(c.descriptions["verified_anchor_awaiting_command_receipts"], prometheus.GaugeValue, float64(coverage.AwaitingReceipts))
 	}
 	if err != nil {
 		ch <- prometheus.MustNewConstMetric(c.descriptions["observation_available"], prometheus.GaugeValue, 0)
