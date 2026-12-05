@@ -227,7 +227,12 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
         stage_images={}
         def inspect(instance):
             item,=json.loads(dc('container','inspect',children[instance]))
-            assert item['Id']==children[instance] and item['Image']==chosen[replica_roles[instance]]['engine_id']
+            material=chosen[replica_roles[instance]]
+            assert item['Id']==children[instance]
+            assert item['Image'] in (material['engine_id'], material.get('config_digest'),
+                                     material.get('oci_manifest'), material.get('registry_platform_digest'))
+            if 'local_compose_reference' in material:
+                assert item['Config']['Image'] == material['local_compose_reference']
             assert item['Config']['Labels'][label]==project
             return item
         try:
@@ -246,7 +251,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
                     '--tmpfs','/home/www/logs:rw,nosuid,nodev,size=32m,uid=2000,gid=2000,mode=0700',
                     '--tmpfs','/data/logs/qs:rw,nosuid,nodev,size=32m,uid=2000,gid=2000,mode=0700',
                     *(['--env','SSL_CERT_FILE=/fixture/broker-ca.crt'] if instance=='api' and stage=='fault' else []),
-                    image['engine_id'],f'--config=/fixture/{"api-fault" if instance=="api" and stage=="fault" else instance}.yaml')
+                    image.get('local_compose_reference',image['engine_id']),f'--config=/fixture/{"api-fault" if instance=="api" and stage=="fault" else instance}.yaml')
                 state=inspect(instance)
                 assert state['HostConfig']['NetworkMode']==f'container:{broker_id}' and state['HostConfig']['ReadonlyRootfs']
                 assert state['Config']['Entrypoint']==[f'/app/{service}'] and state['Config']['User']=='www'

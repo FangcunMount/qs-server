@@ -136,6 +136,11 @@ for service, record in images.items():
     record['engine_id']=actual['Id']
     assert actual['Config']['Labels']['org.opencontainers.image.revision']==source
     assert actual['Config']['Entrypoint']==record['entrypoint'] and actual['Config']['User']==record['user']
+    entry=record['entrypoint'][0]
+    verified=subprocess.check_output(docker+['run','--rm','--pull=never','--platform','linux/amd64',
+        '--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+        '--entrypoint','/bin/sh',tag,'-ec','sha256sum "$1"','probe',entry],text=True,timeout=20)
+    assert verified.split()[0]==record['runtime_files'][entry]
 
 tmp=root/'images-verified-and-loaded.tmp'
 tmp.write_text(json.dumps(dict(source=source, export_run=run_id, images=images),indent=2)+'\n')

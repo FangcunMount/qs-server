@@ -27,6 +27,11 @@ project='f02-six-hosted-'+secrets.token_hex(6)
 def run(args,timeout=30,env=None,check=True):
     result=subprocess.run(args,capture_output=True,text=True,timeout=timeout,env=env)
     if result.returncode and check:
+        if args[0]=='docker' and len(args)>3 and args[3]=='run':
+            message=next((line[:512] for line in result.stderr.splitlines()
+                          if line.startswith('docker: Error response from daemon:')), None)
+            if message:
+                raise RuntimeError(message)
         raise RuntimeError('fixture command failed '+args[0]+' '+str(result.returncode))
     return result
 def dc(*args,**kw):
