@@ -33,6 +33,8 @@ export GOMAXPROCS=2 GOFLAGS=-p=2 GOTOOLCHAIN=local
   cd "$work/checker-source"
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false     -ldflags "-X github.com/FangcunMount/qs-server/pkg/version.GitCommit=$checker_revision"     -o "$work/bin/qs-migrate-offline" ./scripts/maintenance/qs-migrate-offline
 )
+# The fixture checker is mounted read-only into a container running as uid 2000.
+chmod 0755 "$work/bin/qs-migrate-offline"
 GOBIN="$work/bin" go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.1
 
 docker build --platform linux/amd64 --build-arg "GIT_COMMIT=$iam_revision"   -f "$work/iam/build/docker/Dockerfile" -t f02-hosted-iam:fixture "$work/iam"
@@ -88,6 +90,12 @@ for var,tag in (("MYSQL","mysql:8.4"),("MONGO","mongo:7.0.31"),("REDIS","redis:7
     dependencies[var]={"image_id":item["Id"],"repo_digests":item["RepoDigests"]}
 (root/"support-image-identities.json").write_text(json.dumps(dependencies,indent=2)+"\n")
 PY
+# Check the exact fixture binary with the same effective user and read-only mount.
+docker run --rm --pull=never --platform linux/amd64 --network none --read-only \
+  --cap-drop ALL --security-opt no-new-privileges --user 2000:2000 \
+  --mount "type=bind,src=$work/bin/qs-migrate-offline,dst=/fixture-cli,readonly" \
+  --entrypoint /bin/sh m5-qualification/qs-apiserver:6f6f41a12cdc67e885dd75be5306856ac8146550 \
+  -ec 'test -x /fixture-cli; sha256sum /fixture-cli'
 {
   printf 'F02_MYSQL_IMAGE=%s\n' "$(docker image inspect -f '{{.Id}}' mysql:8.4)"
   printf 'F02_MONGO_IMAGE=%s\n' "$(docker image inspect -f '{{.Id}}' mongo:7.0.31)"
