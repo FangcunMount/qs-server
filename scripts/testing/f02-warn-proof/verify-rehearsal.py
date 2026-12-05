@@ -131,7 +131,7 @@ for stage in stages:
     failures = {key for key, value in logs.items() if value == 'failed'}
     assert not failures
     if stage=='fault':
-        analyzer['verify_fault'](messages, diagnostics)
+        analyzer['verify_fault'](messages, diagnostics, legacy=True)
         failures = {row['resource'] for row in diagnostics if row.get('resource') and row.get('result')=='failed'}
         assert failures == {'redis/profile/meta_cache', 'redis/profile/static_cache'}
     report[stage]['shutdown_items'] = len(logs)

@@ -32,13 +32,24 @@ def analyze(messages):
     return receipts, diagnostic
 
 
-def verify_fault(messages, diagnostic):
+def verify_fault(messages, diagnostic, *, legacy):
     failures = {entry.get('resource'): entry for entry in diagnostic if entry.get('result') == 'failed'}
     assert {'redis/profile/meta_cache', 'redis/profile/static_cache'} <= failures.keys()
     for name in ('meta_cache', 'static_cache'):
         assert 'failed to send closeNotify' in failures['redis/profile/' + name]['error']
     merged = [row.get('message', '') for row in objects(messages) if isinstance(row, dict)]
-    assert any('transaction host shutdown incomplete or failed' in msg for msg in merged)
-    assert any(msg.startswith('Failed to close database connections:')
-               and 'close redis/profile/meta_cache:' in msg and 'close redis/profile/static_cache:' in msg
-               for msg in merged)
+    resources = ('redis/profile/meta_cache', 'redis/profile/static_cache')
+
+    def contains_both_errors(message):
+        return all(f'close {resource}:' in message for resource in resources)
+
+    assert any(msg.startswith('Failed to close database connections:') and contains_both_errors(msg)
+               for msg in merged), 'missing combined database shutdown error'
+    repaired_marker = 'transaction host shutdown incomplete or failed'
+    repaired_reported = any(msg.startswith(repaired_marker) for msg in merged)
+    if legacy:
+        assert not repaired_reported, 'unexpected repaired transaction host shutdown failure in legacy output'
+        assert any(msg.startswith('Failed to run prepared server:') and contains_both_errors(msg)
+                   for msg in merged), 'missing combined error from the legacy prepared server'
+    else:
+        assert repaired_reported, 'missing repaired transaction host shutdown failure'

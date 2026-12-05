@@ -379,7 +379,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
             assert order.index('transaction_drain') < order.index('container_cleanup') < order.index('publisher') < order.index('mysql')
         elif stage=='fault':
             assert not completed and 'Container cleanup completed' in messages
-            analyzer['verify_fault'](messages,diagnostic)
+            analyzer['verify_fault'](messages,diagnostic, legacy=True)
         else:
             assert not completed and not diagnostic and 'Container cleanup completed' in messages
         public={'items':completed,'api_exit':terminal_states['api']['exit'],
