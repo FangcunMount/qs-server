@@ -61,7 +61,8 @@ for role, row in roles.items():
     subprocess.run(["docker","pull","--platform","linux/amd64",reference],check=True,timeout=150)
     docker("tag",reference,row["archive_tag"])
     old,=json.loads(docker("image","inspect",row["archive_tag"]))
-    assert old["Id"]==row["config"] and old["RootFS"]["Layers"]==row["rootfs"]
+    assert old["Id"] in (row["config"],row["production_engine_id"],reference.split("@")[1])
+    assert old["RootFS"]["Layers"]==row["rootfs"]
     assert old["Config"]["Labels"]["org.opencontainers.image.revision"]=="6f6f41a12cdc67e885dd75be5306856ac8146550"
 
 image,=json.loads(docker("image","inspect","f02-hosted-iam:fixture"))

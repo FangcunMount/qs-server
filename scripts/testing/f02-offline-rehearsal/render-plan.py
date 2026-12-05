@@ -35,7 +35,7 @@ with TemporaryDirectory(prefix="f02-offline-render-") as temporary:
         assert row["original_zip_sha256"]=="sha256:"+archive_digest and archive.stat().st_size==row["original_zip_bytes"]
         binary["images"][service]={
             "target_host":host,"local_compose_reference":old_ref,"registry_ref":row["registry_ref"],
-            "archive_manifest":row["oci_manifest"],"image_config_digest":row["engine_id"],
+            "archive_manifest":row["oci_manifest"],"image_config_digest":row["config_digest"],"registry_platform_digest":row["registry_platform_digest"],
             "rootfs_diff_ids":row["rootfs_diff_ids"],"archive_sha256":row["archive_sha256"],"archive_bytes":row["archive_bytes"],
             "original_zip_sha256":archive_digest,"original_zip_bytes":row["original_zip_bytes"],
             "runtime_files":row["runtime_files"],"entrypoint":row["entrypoint"],"user":row["user"],

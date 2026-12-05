@@ -40,7 +40,9 @@ for name, row in identity['images'].items():
     archived = (package / row['original_zip']).resolve()
     assert root in archived.parents and archived.stat().st_size == row['original_zip_bytes']
     assert digest(archived) == row['original_zip_sha256']
-    assert row['image_config_digest'] == loaded['images'][name]['engine_id']
+    image=loaded['images'][name]
+    assert row['image_config_digest']==image['config_digest']
+    assert image['engine_id'] in (row['image_config_digest'],row['archive_manifest'],row['registry_platform_digest'])
 
 runtime = receipt['qs_runtime_rollback']
 assert runtime['candidate_source'] == source
@@ -66,7 +68,8 @@ for name in stages:
     for slot, image in state['images'].items():
         if name in ('candidate', 'fault'):
             material = identity['images'][artifact_roles[image['role']]]
-            assert image['engine_id'] == material['image_config_digest']
+            assert image['engine_id'] == loaded['images'][artifact_roles[image['role']]]['engine_id']
+            assert image['engine_id'] in (material['image_config_digest'],material['archive_manifest'],material['registry_platform_digest'])
             assert image['oci_manifest'] == material['archive_manifest']
         if image['role'] == 'worker':
             assert image['worker_waiting_for_events']

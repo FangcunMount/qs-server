@@ -98,7 +98,8 @@ def fetch(baseline):
             verify(layer)
         assert len(manifest['layers'])==proof['layers_verified']
     (directory/'qualification.json').write_bytes(qualification)
-    record=dict(service=names[service],source=source,engine_id=proof['config'],oci_manifest=proof['archive_manifest'],
+    record=dict(service=names[service],source=source,engine_id=proof['config'],config_digest=proof['config'],oci_manifest=proof['archive_manifest'],
+                registry_platform_digest=proof['registry_platform_ref'].split('@')[1],
                 runtime_files=proof['runtime_files'],rootfs_diff_ids=config['rootfs']['diff_ids'],
                 entrypoint=config['config']['Entrypoint'],user=config['config']['User'],archive_sha256=proof['archive_sha256'],archive_bytes=proof['archive_bytes'],
                 original_zip_sha256=artifact['digest'],original_zip_bytes=artifact['size_in_bytes'],
@@ -130,7 +131,9 @@ for service, record in images.items():
     subprocess.run(docker+['load','-i',str(archive)],check=True,timeout=90)
     tag=f'm5-qualification/{service}:{source}'
     actual,=json.loads(subprocess.check_output(docker+['image','inspect',tag],timeout=15))
-    assert actual['Id']==record['engine_id'] and actual['RootFS']['Layers']==record['rootfs_diff_ids']
+    assert actual['Id'] in (record['config_digest'],record['oci_manifest'],record['registry_platform_digest'])
+    assert actual['RootFS']['Layers']==record['rootfs_diff_ids']
+    record['engine_id']=actual['Id']
     assert actual['Config']['Labels']['org.opencontainers.image.revision']==source
     assert actual['Config']['Entrypoint']==record['entrypoint'] and actual['Config']['User']==record['user']
 

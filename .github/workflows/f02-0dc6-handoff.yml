@@ -1,0 +1,80 @@
+name: F02 isolated handoff of verified offline archives
+on:
+  push:
+    branches: [codex/f02-0dc6c3c0-offline-20261205]
+    paths:
+      - .github/workflows/f02-0dc6-handoff.yml
+      - scripts/testing/f02-offline-rehearsal/**
+permissions:
+  contents: read
+  packages: read
+  actions: read
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      F02_EXPORT_RUN: '47482446705'
+      F02_EXPORT_HEAD: '71373f9ccd95498e45de8510a2a69464df09648c'
+      F02_LOAD_IMAGES: 'yes'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.12'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify original ZIPs and reload exact candidate images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          mkdir "$work"
+          cp scripts/testing/f02-offline-rehearsal/* "$work/"
+          python3 -B "$work/fetch-images.py"
+      - name: Prepare disposable Broker and database fixtures
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2 cryptography==46.0.3
+          bash "$RUNNER_TEMP/f02-rehearsal/prepare-support.sh" "$RUNNER_TEMP/f02-rehearsal"
+      - name: Rehearse isolated six-instance drain, Checker handoff and rollback
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          export GOMAXPROCS=2
+          python3 -B "$work/render-plan.py"
+          python3 -B "$work/run.py" > "$work/runtime-stdout.json"
+          python3 -B "$work/verify-rehearsal.py"
+      - name: Retain scoped rehearsal receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qs-f02-isolated-handoff-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/f02-rehearsal/receipt.json
+            ${{ runner.temp }}/f02-rehearsal/execution-package/*.json
+            ${{ runner.temp }}/f02-rehearsal/hosted-iam/verification.json
+            ${{ runner.temp }}/f02-rehearsal/support-image-identities.json
+            ${{ runner.temp }}/f02-rehearsal/checker-receipt.json
+            ${{ runner.temp }}/f02-rehearsal/*-ready-*.json
+            ${{ runner.temp }}/f02-rehearsal/redis-fault-injected.json
+            ${{ runner.temp }}/f02-rehearsal/redis-tls-events.jsonl
+          if-no-files-found: warn
+          retention-days: 30

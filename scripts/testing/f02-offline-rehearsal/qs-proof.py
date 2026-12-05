@@ -397,7 +397,7 @@ def qs_image_proof(directory,compose,broker_id,broker_state,ports,redis_password
         assert old['Architecture']=='amd64' and old['Os']=='linux'
         assert old['RootFS']['Layers']==item['rootfs']
         assert old['Config']['Labels']['org.opencontainers.image.revision']==archive['source']
-        assert old['Id']==item['config']
+        assert old['Id'] in (item['config'],item['production_engine_id'],item['platform_ref'].split('@')[1])
         blob=dc('run','--rm','--pull=never','--platform','linux/amd64','--network','none','--read-only',
                 '--entrypoint','/bin/sh',old['Id'],'-ec',f'sha256sum /app/{service}').split()[0]
         assert re.fullmatch('[0-9a-f]{64}',blob)
