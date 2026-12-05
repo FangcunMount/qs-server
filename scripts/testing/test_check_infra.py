@@ -81,6 +81,73 @@ class InfrastructureCheck(unittest.TestCase):
         self.assertNotIn(error, result.stdout + result.stderr)
         self.assertEqual(calls, list(DATA_CLIENTS))
 
+    def test_make_health_requires_http_endpoints_and_running_worker(self):
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            curl = directory / "curl"
+            worker_pid = directory / "worker.pid"
+            curl.write_text(
+                "#!/bin/sh\n"
+                'for arg; do url=$arg; done\n'
+                'case "$url" in\n'
+                '  http://localhost:18082/healthz|http://localhost:18082/readyz) printf 200;;\n'
+                '  http://localhost:18083/healthz|http://localhost:18083/readyz) printf "%s" "$COLLECTION_STATUS";;\n'
+                '  http://localhost:19092/readyz) printf "%s" "$WORKER_STATUS";;\n'
+                '  *) exit 1;;\n'
+                'esac\n'
+            )
+            curl.chmod(0o700)
+            for collection, worker, expected in (
+                ("200", "yes", 0),
+                ("503", "yes", 2),
+                ("301", "yes", 2),
+                ("200", "no", 2),
+            ):
+                with self.subTest(collection=collection, worker=worker):
+                    if worker == "yes":
+                        worker_pid.write_text(f"{os.getpid()}\n")
+                    else:
+                        worker_pid.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["make", "ENV=dev", "health", f"PID_DIR={directory}"],
+                        cwd=ROOT,
+                        env={
+                            **os.environ,
+                            "PATH": raw + os.pathsep + os.environ["PATH"],
+                            "COLLECTION_STATUS": collection,
+                        },
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    output = result.stdout + result.stderr
+                    self.assertIn("qs-apiserver: HTTP 200", output)
+                    self.assertIn(f"collection-server: HTTP {collection}", output)
+                    self.assertIn(f"qs-worker: {'运行中' if worker == 'yes' else '未运行'}", output)
+
+            worker_pid.write_text(f"{os.getpid()}\n")
+            for worker_status, expected in (("200", 0), ("503", 2)):
+                with self.subTest(worker_readiness=worker_status):
+                    result = subprocess.run(
+                        ["make", "ENV=dev", "health-check", "HEALTH_CHECK_PATH=readyz",
+                         "WORKER_PORT=19092", f"PID_DIR={directory}"],
+                        cwd=ROOT,
+                        env={
+                            **os.environ,
+                            "PATH": raw + os.pathsep + os.environ["PATH"],
+                            "COLLECTION_STATUS": "200",
+                            "WORKER_STATUS": worker_status,
+                        },
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, expected, output)
+                    self.assertIn(f"qs-worker: HTTP {worker_status}", output)
+
+
 
 if __name__ == "__main__":
     unittest.main()
