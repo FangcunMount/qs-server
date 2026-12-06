@@ -23,6 +23,7 @@ func TestF06OutboxCatalogIsManualAndBoundBeforeCredentials(t *testing.T) {
 		Permissions map[string]string      `yaml:"permissions"`
 		Concurrency struct{ Group string } `yaml:"concurrency"`
 		Jobs        map[string]struct {
+			If          string
 			Environment string
 			Steps       []struct {
 				Uses string
@@ -47,6 +48,9 @@ func TestF06OutboxCatalogIsManualAndBoundBeforeCredentials(t *testing.T) {
 	job := workflow.Jobs["mysql-f06-catalog-admin"]
 	if job.Environment != "production" || len(job.Steps) < 3 {
 		t.Fatal("missing approved environment or bounded job")
+	}
+	if job.If != "github.ref == 'refs/heads/main'" {
+		t.Fatal("F06 production catalog job must run only from main")
 	}
 	gate := job.Steps[0]
 	if gate.Uses != "" || gate.Env["PROFILE_REVIEW_SOURCE_SHA"] != "${{ inputs.review_source_sha }}" ||

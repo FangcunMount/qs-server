@@ -22,6 +22,7 @@ concurrency:
 jobs:
   mysql-f06-catalog-admin:
     name: Read Only F06 QS Outbox Catalog
+    if: github.ref == 'refs/heads/main'
     runs-on:
       group: qlume
       labels: [self-hosted, macOS, ARM64, ops]
