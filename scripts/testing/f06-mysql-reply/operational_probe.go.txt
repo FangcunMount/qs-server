@@ -1,0 +1,68 @@
+package outboxhistory_test
+
+import (
+	"database/sql"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/FangcunMount/qs-server/internal/apiserver/infra/mysql/aibridge"
+	"github.com/FangcunMount/qs-server/internal/apiserver/infra/mysql/outboxhistory"
+	"github.com/go-sql-driver/mysql"
+)
+
+func TestF06TransportOutcome(t *testing.T) {
+	if os.Getenv("F06_OWNED") != "yes" {
+		t.Fatal("owned fixture required")
+	}
+	cfg := mysql.NewConfig()
+	cfg.User = "fixture_read"
+	cfg.Passwd = os.Getenv("F06_READER_PASSWORD")
+	cfg.Net = "tcp"
+	cfg.Addr = "127.0.0.1:" + os.Getenv("F06_PORT")
+	cfg.DBName = "qs_f06_fixture"
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var uuid string
+	if err := db.QueryRowContext(t.Context(), "SELECT @@server_uuid").Scan(&uuid); err != nil || uuid != os.Getenv("F06_UUID") {
+		t.Fatalf("fixture database identity mismatch: %v", err)
+	}
+
+	expected := os.Getenv("F06_EXPECTED")
+	called := false
+	result, err := outboxhistory.ReadOperational(t.Context(), db, func(tx *sql.Tx, table string) (int, error) {
+		called = true
+		if (expected == "active" && table != outboxhistory.LegacyTable) || (expected == "history" && table != outboxhistory.View) {
+			t.Fatalf("unexpected read source %q", table)
+		}
+		var count int
+		err := tx.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table+" WHERE (message_id='published' AND HEX(payload)='FF00137F') OR (message_id='held' AND HEX(payload)='007BFF7D')").Scan(&count)
+		return count, err
+	})
+	switch expected {
+	case "active", "history":
+		if err != nil || !called || result != 2 {
+			t.Fatalf("exact source read failed: result=%d called=%t err=%v", result, called, err)
+		}
+	case "incomplete":
+		if err == nil || called || result != 0 {
+			t.Fatal("a missing compatibility view returned business evidence")
+		}
+	case "unresolved":
+		if !errors.Is(err, outboxhistory.ErrUnresolvedArchive) || called || result != 0 {
+			t.Fatalf("invalid schedule did not stop the historical reader: %v", err)
+		}
+	default:
+		t.Fatal("unknown test expectation")
+	}
+	values, coverage, err := aibridge.ObserveMessagingSnapshotWithCoverage(t.Context(), db)
+	want := aibridge.CommandReceiptCoverage{VerifiedCommands: 2, AwaitingReceipts: 1, UnverifiedAnchors: 1}
+	if !errors.Is(err, aibridge.ErrMessagingLedgerIntegrity) || values != nil || coverage == nil || *coverage != want {
+		t.Fatalf("F02 verified subset changed under F06 layout %q: coverage=%+v values=%v err=%v", expected, coverage, values, err)
+	}
+	t.Logf("F06_SOURCE=%s", expected)
+	t.Logf("F02_COVERAGE=%d,%d,%d", coverage.VerifiedCommands, coverage.AwaitingReceipts, coverage.UnverifiedAnchors)
+}
