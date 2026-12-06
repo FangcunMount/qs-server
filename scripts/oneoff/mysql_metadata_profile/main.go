@@ -415,6 +415,9 @@ func mysqlConfig(c connection) *mysql.Config {
 	return x
 }
 func run(args []string, get func(string) string, out io.Writer) int {
+	if len(args) == 2 && args[0] == "--f06-outbox-catalog" {
+		return runF06Catalog(args[1], get, out)
+	}
 	if len(args) == 1 && args[0] == "--ai-activity" {
 		return runAIActivity(get, out)
 	}
