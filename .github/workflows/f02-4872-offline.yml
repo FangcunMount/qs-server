@@ -1,0 +1,244 @@
+name: F02 4872f74c immutable export and isolated warn handoff
+on:
+  push:
+    branches: [codex/f02-4872f74c-offline-20261206]
+    paths:
+      - .github/workflows/f02-4872-offline.yml
+permissions:
+  contents: read
+  packages: read
+  actions: read
+env:
+  CANDIDATE: '4872f74c51dda1630f9a8256cd0da709f8da5eb0'
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: qs-apiserver
+            executable: qs-apiserver
+            digest: sha256:bbdee129f83ff0490a2ad985bfd77a57ea6dbcd0718bbfe25f8f31ecbc5483b8
+            config: sha256:7029036400f05d9fd0304fdac371fe6775ad9cb2c1b019ad4b43a4ef8bcd5400
+          - repository: qs-collection-server
+            executable: collection-server
+            digest: sha256:daa00ec70540ff601efc91ca50c6b0d3d3200492f9931d15ea60325a4133da19
+            config: sha256:b931a42da312d7c2d423661461fa4c66779656498ad260f4935b4ef9206d113b
+          - repository: qs-worker
+            executable: qs-worker
+            digest: sha256:b7df5013b13d3191675b8e2242b42005619240f9bc0a24d2f98192a475faf2b6
+            config: sha256:894f94c0b48562840d7ca82fa29082c2f96592062608c60cce6a60d0f67db296
+    env:
+      IMAGE: ghcr.io/fangcunmount/${{ matrix.repository }}@${{ matrix.digest }}
+      CONFIG: ${{ matrix.config }}
+      EXECUTABLE: ${{ matrix.executable }}
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.12'
+          cache: false
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Pull the immutable image and inspect isolated entrypoints
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PLATFORM_IMAGE
+          PLATFORM_DIGEST=$(docker buildx imagetools inspect --raw "$IMAGE" | python3 -c '
+          import hashlib,json,os,sys
+          raw=sys.stdin.buffer.read()
+          assert "sha256:"+hashlib.sha256(raw).hexdigest()==os.environ["IMAGE"].split("@")[1]
+          rows=json.loads(raw)["manifests"]
+          match,=(row for row in rows if row.get("platform",{}).get("os")=="linux" and row["platform"]["architecture"]=="amd64")
+          print(match["digest"])
+          ')
+          PLATFORM_IMAGE="${IMAGE%@*}@$PLATFORM_DIGEST"
+          docker buildx imagetools inspect --raw "$PLATFORM_IMAGE" | python3 -c '
+          import hashlib,json,os,sys
+          raw=sys.stdin.buffer.read()
+          assert "sha256:"+hashlib.sha256(raw).hexdigest()==os.environ["PLATFORM_IMAGE"].split("@")[1]
+          assert json.loads(raw)["config"]["digest"]==os.environ["CONFIG"]
+          '
+          docker pull --platform linux/amd64 "$PLATFORM_IMAGE"
+          export LOCAL_TAG="m5-qualification/$EXECUTABLE:$CANDIDATE"
+          docker tag "$PLATFORM_IMAGE" "$LOCAL_TAG"
+          export REPORT_DIR
+          REPORT_DIR=$(mktemp -d "${RUNNER_TEMP}/qs-m5-image.XXXXXXXX")
+          cd "$REPORT_DIR"
+          docker image inspect "$LOCAL_TAG" > image.json
+          probe=(docker run --rm --pull=never --platform linux/amd64 --network none --read-only
+                 --cap-drop ALL --security-opt no-new-privileges)
+          files=("/app/$EXECUTABLE")
+          if [[ "$EXECUTABLE" == qs-apiserver ]]; then
+            files+=(/app/qs-ai-messaging /app/qs-ai-messaging-preflight /app/qs-authz)
+            "${probe[@]}" --entrypoint /app/qs-ai-messaging-preflight "$LOCAL_TAG" --source-sha > preflight.txt
+          fi
+          # The shell inside the container expands TZ and the arguments.
+          # shellcheck disable=SC2016
+          "${probe[@]}" --entrypoint /bin/sh "$LOCAL_TAG" -ec             'id -u; id -g; printf "%s\n" "$TZ"; sha256sum "$@"' probe "${files[@]}" > runtime.txt
+          "${probe[@]}" --entrypoint /bin/cat "$LOCAL_TAG" "/app/$EXECUTABLE" > executable
+          go version -m executable > build.txt
+          docker image save --platform linux/amd64 "$LOCAL_TAG" | gzip -1n > "$GITHUB_WORKSPACE/image.tar.gz"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import tarfile
+
+          expected, source, executable, ref = (os.environ[key] for key in ('CONFIG','CANDIDATE','EXECUTABLE','IMAGE'))
+          local = os.environ['LOCAL_TAG']
+          image, = json.loads(Path('image.json').read_bytes())
+          platform = os.environ['PLATFORM_IMAGE']
+          assert image['Id'] in (expected,platform.split('@')[1]), image['Id']
+          assert platform in image['RepoDigests'], image['RepoDigests']
+          assert (image['Os'],image['Architecture']) == ('linux','amd64')
+          assert image['Config']['Labels']['org.opencontainers.image.revision'] == source
+          assert image['Config']['User'] == 'www' and image['Config']['Entrypoint'] == ['/app/'+executable]
+          uid,gid,tz,*rows = Path('runtime.txt').read_text().splitlines()
+          assert uid.isdecimal() and int(uid)>0 and gid.isdecimal() and int(gid)>0 and tz=='Asia/Shanghai'
+          files = {name:digest for digest,name in (row.split() for row in rows)}
+          with Path('executable').open('rb') as binary:
+              assert files['/app/'+executable]==hashlib.file_digest(binary,'sha256').hexdigest()
+          build = Path('build.txt').read_text()
+          assert all(value in build for value in ('go1.25.12','GOARCH=amd64','GOOS=linux','GitCommit='+source))
+          if executable == 'qs-apiserver':
+              assert Path('preflight.txt').read_text().strip() == source
+              assert set(files) == {'/app/'+name for name in ('qs-apiserver','qs-ai-messaging','qs-ai-messaging-preflight','qs-authz')}
+          else:
+              assert set(files) == {'/app/'+executable}
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          archive_path = workspace / 'image.tar.gz'
+          with tarfile.open(archive_path) as archive:
+              def verify(desc, structured=False):
+                  algo,value = desc['digest'].split(':')
+                  assert algo == 'sha256'
+                  member = archive.getmember('blobs/sha256/'+value)
+                  assert member.isfile() and member.size == desc['size']
+                  with archive.extractfile(member) as stream:
+                      if structured:
+                          raw = stream.read()
+                          assert hashlib.sha256(raw).hexdigest() == value
+                          return json.loads(raw)
+                      assert hashlib.file_digest(stream,'sha256').hexdigest() == value
+              index = json.load(archive.extractfile('index.json'))
+              manifest_descriptor, = index['manifests']
+              manifest = verify(manifest_descriptor, True)
+              assert manifest['config']['digest'] == expected
+              verify(manifest['config'], True)
+              for layer in manifest['layers']:
+                  verify(layer)
+              docker_manifest, = json.load(archive.extractfile('manifest.json'))
+              assert docker_manifest['RepoTags'] == [local]
+          with archive_path.open('rb') as stream:
+              archive_sha = hashlib.file_digest(stream,'sha256').hexdigest()
+          (workspace / 'qualification.json').write_text(json.dumps(dict(
+              schema='qs-m5-registry-image-qualification/v1', source=source, registry_ref=ref, registry_platform_ref=platform,
+              config=expected, archive_manifest=manifest_descriptor['digest'],
+              archive_sha256=archive_sha, archive_bytes=archive_path.stat().st_size,
+              layers_verified=len(manifest['layers']), runtime_uid=int(uid), runtime_gid=int(gid),
+              runtime_files=files, network='none', application_started=False, production_deployed=False),
+              indent=2)+'\n')
+          PY
+          docker image rm "$LOCAL_TAG"
+          docker image load -i "$GITHUB_WORKSPACE/image.tar.gz"
+          docker image inspect "$LOCAL_TAG" > reload.json
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          path = Path(os.environ['GITHUB_WORKSPACE'],'qualification.json')
+          receipt = json.loads(path.read_bytes())
+          image, = json.loads(Path('reload.json').read_bytes())
+          assert image['Id'] in (receipt['config'],receipt['archive_manifest'],receipt['registry_platform_ref'].split('@')[1]), image['Id']
+          assert image['Config']['Labels']['org.opencontainers.image.revision']==receipt['source']
+          receipt['offline_image_reload_verified'] = True
+          path.write_text(json.dumps(receipt, indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qs-m5-qualification-${{ matrix.repository }}-${{ github.run_attempt }}
+          path: |
+            qualification.json
+            image.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  handoff:
+    needs: qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      F02_EXPORT_RUN: ${{ github.run_id }}
+      F02_EXPORT_HEAD: ${{ github.sha }}
+      F02_LOAD_IMAGES: 'yes'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.12'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify original ZIPs and reload exact candidate images
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          mkdir "$work"
+          cp scripts/testing/f02-offline-rehearsal/* "$work/"
+          python3 -B "$work/fetch-images.py"
+      - name: Prepare disposable Broker and database fixtures
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2 cryptography==46.0.3
+          bash "$RUNNER_TEMP/f02-rehearsal/prepare-support.sh" "$RUNNER_TEMP/f02-rehearsal"
+      - name: Rehearse isolated six-instance drain, Checker handoff and rollback
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work="$RUNNER_TEMP/f02-rehearsal"
+          export GOMAXPROCS=2
+          python3 -B "$work/render-plan.py"
+          python3 -B "$work/run.py" > "$work/runtime-stdout.json"
+          python3 -B "$work/verify-rehearsal.py"
+      - name: Retain scoped rehearsal receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qs-f02-isolated-handoff-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/f02-rehearsal/receipt.json
+            ${{ runner.temp }}/f02-rehearsal/execution-package/*.json
+            ${{ runner.temp }}/f02-rehearsal/hosted-iam/verification.json
+            ${{ runner.temp }}/f02-rehearsal/support-image-identities.json
+            ${{ runner.temp }}/f02-rehearsal/checker-receipt.json
+            ${{ runner.temp }}/f02-rehearsal/*-ready-*.json
+            ${{ runner.temp }}/f02-rehearsal/redis-fault-injected.json
+            ${{ runner.temp }}/f02-rehearsal/redis-tls-events.jsonl
+            ${{ runner.temp }}/f02-rehearsal/candidate-qs-api.log
+            ${{ runner.temp }}/f02-rehearsal/fault-qs-api.log
+            ${{ runner.temp }}/f02-rehearsal/production-log-projection.json
+          if-no-files-found: warn
+          retention-days: 30

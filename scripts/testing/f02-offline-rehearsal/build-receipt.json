@@ -1,0 +1,42 @@
+{
+  "source": "4872f74c51dda1630f9a8256cd0da709f8da5eb0",
+  "run": 47597322506,
+  "conclusion": "failure",
+  "services": {
+    "apiserver": {
+      "job": 145917335731,
+      "registry_ref": "ghcr.io/fangcunmount/qs-apiserver@sha256:bbdee129f83ff0490a2ad985bfd77a57ea6dbcd0718bbfe25f8f31ecbc5483b8",
+      "config": "sha256:7029036400f05d9fd0304fdac371fe6775ad9cb2c1b019ad4b43a4ef8bcd5400",
+      "platform_descriptor": "sha256:2cbd1380ae5dd9c0c1fa69bd050f29e421304ed6c6bf7a383fe8c92de5663dd3",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "mirror_manifest_class_error": true,
+      "docker_hub_push_attempted": true,
+      "original_log_sha256": "c348ac5d0363690b3401a7f49e5f59702b17b8b67db7a94dfcdd19f926780eed"
+    },
+    "collection": {
+      "job": 145917335728,
+      "registry_ref": "ghcr.io/fangcunmount/qs-collection-server@sha256:daa00ec70540ff601efc91ca50c6b0d3d3200492f9931d15ea60325a4133da19",
+      "config": "sha256:b931a42da312d7c2d423661461fa4c66779656498ad260f4935b4ef9206d113b",
+      "platform_descriptor": "sha256:f3643cc91991944d955a39605d0de99f5fb5f618e56cf5bbce8cfae8f5105c66",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "mirror_manifest_class_error": true,
+      "docker_hub_push_attempted": true,
+      "original_log_sha256": "54c7c80692733e64e4a4fd91c41b481e0e2bbad1aba7ab6f92aeff018d3f6a26"
+    },
+    "worker": {
+      "job": 145917335725,
+      "registry_ref": "ghcr.io/fangcunmount/qs-worker@sha256:b7df5013b13d3191675b8e2242b42005619240f9bc0a24d2f98192a475faf2b6",
+      "config": "sha256:894f94c0b48562840d7ca82fa29082c2f96592062608c60cce6a60d0f67db296",
+      "platform_descriptor": "sha256:459d5496f8a5d6cb93e671a022e38ce25840a0403896ee66beb4221b39f16f52",
+      "job_conclusion": "failure",
+      "ghcr_push_observed": true,
+      "mirror_manifest_class_error": true,
+      "docker_hub_push_attempted": true,
+      "original_log_sha256": "df02db691e0b67c7fe755887ecdee562d6bbdfc915c6aeaee8c35085f8c2c88e"
+    }
+  },
+  "qualification_registry": "ghcr.io",
+  "production_deployed": false
+}
