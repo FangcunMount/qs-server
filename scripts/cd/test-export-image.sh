@@ -7,8 +7,22 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 
 FAKE_BIN="$TEST_ROOT/bin"
 FAKE_DOCKER="$FAKE_BIN/docker"
+REAL_MKDIR=$(command -v mkdir)
 mkdir -p "$FAKE_BIN" "$TEST_ROOT/payload"
 printf '{}\n' >"$TEST_ROOT/payload/manifest.json"
+
+cat >"$FAKE_BIN/mkdir" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [ "$#" -eq 1 ] && [ "$1" = "$FAKE_DOCKER_ROOT/export.lock" ]; then
+  # Reproduce the spurious success seen with simultaneous mkdir contenders.
+  "$FAKE_MKDIR_REAL" "$1" 2>/dev/null || [ -d "$1" ]
+else
+  exec "$FAKE_MKDIR_REAL" "$@"
+fi
+EOF
+chmod +x "$FAKE_BIN/mkdir"
 
 cat >"$FAKE_DOCKER" <<'EOF'
 #!/usr/bin/env bash
@@ -22,12 +36,12 @@ case "${1:-}" in
       fi
       exit 0
     fi
-    if ! mkdir "$FAKE_DOCKER_ROOT/active-pull" 2>/dev/null; then
+    if ! (set -o noclobber; : >"$FAKE_DOCKER_ROOT/active-pull") 2>/dev/null; then
       touch "$FAKE_DOCKER_ROOT/concurrent-pull"
       exit 1
     fi
     sleep 1
-    rmdir "$FAKE_DOCKER_ROOT/active-pull"
+    rm "$FAKE_DOCKER_ROOT/active-pull"
     ;;
   save)
     # The exporter must stream; writing a raw archive doubles peak disk use.
@@ -64,6 +78,7 @@ COMMON_ENV=(
   DOCKER_PULL_ATTEMPTS=2
   DOCKER_PULL_RETRY_DELAY_SECONDS=0
   FAKE_DOCKER_ROOT="$TEST_ROOT"
+  FAKE_MKDIR_REAL="$REAL_MKDIR"
 )
 
 env "${COMMON_ENV[@]}" FAKE_DOCKER_MODE=serialize SERVICE=apiserver \
@@ -72,13 +87,15 @@ first_pid=$!
 env "${COMMON_ENV[@]}" FAKE_DOCKER_MODE=serialize SERVICE=worker \
   DEPLOY_IMAGE_PACKAGE="$TEST_ROOT/worker.tar.gz" "$SCRIPT_DIR/export-image.sh" >/dev/null &
 second_pid=$!
-wait "$first_pid"
-wait "$second_pid"
+exports_succeeded=true
+wait "$first_pid" || exports_succeeded=false
+wait "$second_pid" || exports_succeeded=false
 
 if [ -e "$TEST_ROOT/concurrent-pull" ]; then
   echo "shared Docker export lock allowed concurrent pulls" >&2
   exit 1
 fi
+[ "$exports_succeeded" = true ]
 gzip -t "$TEST_ROOT/apiserver.tar.gz"
 gzip -t "$TEST_ROOT/worker.tar.gz"
 

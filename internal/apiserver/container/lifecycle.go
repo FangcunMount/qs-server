@@ -6,6 +6,7 @@ import (
 
 	"github.com/FangcunMount/component-base/pkg/log"
 	eventsubsystem "github.com/FangcunMount/qs-server/internal/apiserver/eventing/subsystem"
+	"github.com/FangcunMount/qs-server/internal/apiserver/shutdownreceipt"
 )
 
 // HealthCheck 健康检查
@@ -131,14 +132,15 @@ func (c *Container) cleanupResources(ctx context.Context) error {
 	// Transaction consumers may still finalize original business writes. Drain
 	// them while owner Checkers and the original databases remain alive.
 	transactionMode := c.transactions != nil
-	if err := c.drainEventing(ctx, transactionMode); err != nil {
+	err := c.drainEventing(ctx, transactionMode)
+	if transactionMode {
+		shutdownreceipt.Stage("transaction_drain", err)
+	}
+	if err != nil {
 		if transactionMode {
 			log.Errorw("API shutdown stage", "stage", "transaction_drain", "result", "failed", "error", err)
 		}
 		return err
-	}
-	if transactionMode {
-		log.Infow("API shutdown stage", "stage", "transaction_drain", "result", "success")
 	}
 	if c.cache != nil {
 		if err := c.cache.Close(); err != nil {
