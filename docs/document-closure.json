@@ -2,7 +2,7 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "e080d5e0e0a035f01be48b77b6ccbbf5e12d53a5",
+    "sha": "99f032eae3faf870bbde11e75be71fe3a529dce9",
     "verified_on": "2026-12-06"
   },
   "status_policy": {

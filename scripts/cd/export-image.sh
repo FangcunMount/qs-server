@@ -64,7 +64,27 @@ trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
 lock_started=$(date +%s)
-while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+while :; do
+  # Some mkdir utilities report success for both contenders. Use the
+  # filesystem's exclusive create result and retry only an existing lock.
+  if python3 - "$LOCK_DIR" <<'PY'
+import os
+import sys
+
+try:
+    os.mkdir(sys.argv[1])
+except FileExistsError:
+    sys.exit(75)
+PY
+  then
+    lock_acquired=true
+    break
+  else
+    lock_status=$?
+    if [ "$lock_status" -ne 75 ]; then
+      exit "$lock_status"
+    fi
+  fi
   lock_elapsed=$(($(date +%s) - lock_started))
   if [ "$lock_elapsed" -ge "$LOCK_WAIT_SECONDS" ]; then
     echo "Timed out waiting for shared Docker export lock: $LOCK_DIR" >&2
@@ -72,7 +92,6 @@ while ! mkdir "$LOCK_DIR" 2>/dev/null; do
   fi
   sleep "$LOCK_POLL_SECONDS"
 done
-lock_acquired=true
 echo "Acquired shared Docker export lock after $(($(date +%s) - lock_started))s"
 
 echo "Pulling ${IMAGE} (${EXPORT_IMAGE_REGISTRY}) for tarball export..."
