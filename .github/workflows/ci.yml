@@ -171,6 +171,7 @@ jobs:
           python3 -B scripts/testing/test-m4-metadata-readiness-native-proof.py
           python3 -B scripts/dbops/test-mysql-metadata-readiness.py
           python3 -B scripts/dbops/test-mysql-m5-activity.py
+          python3 -B scripts/dbops/test-mysql-f06-catalog.py
           python3 -B scripts/dbops/test-mysql-ai-activity.py
           python3 -B scripts/dbops/test-mysql-retirement-inventory.py
           python3 -B scripts/dbops/test-mysql-metadata-profile.py
