@@ -15,7 +15,8 @@ import tempfile
 import time
 
 assert os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted'
-assert os.environ['GITHUB_REF']=='refs/heads/codex/m1-current-main-developer-start-20261130'
+if os.environ['GITHUB_REF'] != 'refs/heads/codex/m1-main-0f77-launch-proof-20261206':
+    raise RuntimeError('fixture branch is outside the exact-main diagnostic run')
 assert os.environ['RUNNER_ARCH']=='X64' and not os.environ.get('DOCKER_HOST') and not os.environ.get('DOCKER_CONTEXT')
 # Adopt the three daemons after Make exits so we can obtain their actual exit status.
 assert ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
