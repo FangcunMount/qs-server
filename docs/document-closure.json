@@ -2,7 +2,7 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "0baeac5a5aebb70fc8e07820f82d928932788996",
+    "sha": "7ab892d0ba13b9fc82b29e8ea4a8e9b34a336570",
     "verified_on": "2026-12-06"
   },
   "status_policy": {
@@ -12121,8 +12121,8 @@
       "owner": "infra",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "28d611379feb896247b6fd9db3c2ab17bba78023",
-        "verified_on": "2026-12-05"
+        "source_sha": "7ab892d0ba13b9fc82b29e8ea4a8e9b34a336570",
+        "verified_on": "2026-12-06"
       },
       "fact_sources": [
         {
@@ -14417,8 +14417,8 @@
       "owner": "tooling",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "512757be43df00d778bf712124cea0079864290a",
-        "verified_on": "2026-12-05"
+        "source_sha": "7ab892d0ba13b9fc82b29e8ea4a8e9b34a336570",
+        "verified_on": "2026-12-06"
       },
       "fact_sources": [
         {
@@ -14544,6 +14544,26 @@
         {
           "kind": "source",
           "path": "scripts/dbops/test-mysql-ai-activity.py"
+        },
+        {
+          "kind": "source",
+          "path": ".github/workflows/f06-outbox-catalog.yml"
+        },
+        {
+          "kind": "source",
+          "path": "scripts/dbops/mysql-f06-catalog.py"
+        },
+        {
+          "kind": "source",
+          "path": "scripts/dbops/test-mysql-f06-catalog.py"
+        },
+        {
+          "kind": "source",
+          "path": "scripts/oneoff/mysql_metadata_profile/f06_outbox_catalog.go"
+        },
+        {
+          "kind": "source",
+          "path": "internal/pkg/configcontract/f06_outbox_catalog_workflow_test.go"
         }
       ],
       "verification": [
@@ -15211,8 +15231,8 @@
       "owner": "infra",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "0619ef7f1134126cdf01edbd4075c06b94e6db0e",
-        "verified_on": "2026-11-29"
+        "source_sha": "7ab892d0ba13b9fc82b29e8ea4a8e9b34a336570",
+        "verified_on": "2026-12-06"
       },
       "fact_sources": [
         {
@@ -16049,8 +16069,8 @@
       "owner": "tooling",
       "doc_status": "aligned",
       "verified": {
-        "source_sha": "0619ef7f1134126cdf01edbd4075c06b94e6db0e",
-        "verified_on": "2026-11-29"
+        "source_sha": "7ab892d0ba13b9fc82b29e8ea4a8e9b34a336570",
+        "verified_on": "2026-12-06"
       },
       "fact_sources": [
         {

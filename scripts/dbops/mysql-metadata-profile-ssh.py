@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import signal
 import socket
@@ -23,6 +24,8 @@ READINESS_MEMBERS = MEMBERS | {"mysql-metadata-readiness.py"}
 INVENTORY_MEMBERS = MEMBERS | {"mysql-retirement-inventory.py"}
 ACTIVITY_MEMBERS = MEMBERS | {"mysql-m5-activity.py"}
 AI_ACTIVITY_MEMBERS = MEMBERS | {"mysql-ai-activity.py"}
+F06_CATALOG_MEMBERS = MEMBERS | {"mysql-f06-catalog.py"}
+F06_RETAINED_KEY = "PROFILE_F06_RETAINED_NAME"
 ARCHIVE_LIMIT = 32 * 1024 * 1024
 HEADER_LIMIT = 32768
 SSH_HOST = "154.8.167.1"
@@ -63,9 +66,18 @@ def load_ai_activity(directory):
     return module
 
 
-def mode_members(*, readiness=False, inventory=False, activity=False,ai_activity=False):
-    if sum((readiness,inventory,activity,ai_activity))>1:
+def load_f06_catalog(directory):
+    spec = importlib.util.spec_from_file_location("owned_f06_catalog", directory / "mysql-f06-catalog.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def mode_members(*, readiness=False, inventory=False, activity=False, ai_activity=False, f06_catalog=False):
+    if sum((readiness, inventory, activity, ai_activity, f06_catalog)) > 1:
         raise ValueError("mode_conflict")
+    if f06_catalog:
+        return F06_CATALOG_MEMBERS
     return AI_ACTIVITY_MEMBERS if ai_activity else ACTIVITY_MEMBERS if activity else INVENTORY_MEMBERS if inventory else READINESS_MEMBERS if readiness else MEMBERS
 
 
@@ -78,15 +90,20 @@ def unique_object(pairs):
     return value
 
 
-def validate_envelope(value):
+def validate_envelope(value, *, f06_catalog=False):
     if not isinstance(value, dict) or set(value) != {"env", "package_sha256", "package_size"}:
         raise ValueError("envelope_fields")
     env = value["env"]
     keys = {"MYSQL_HOST", "MYSQL_PORT", "MYSQL_USERNAME", "MYSQL_PASSWORD", "MYSQL_DATABASE", "MYSQL_TLS_MODE", "MYSQL_TLS_CA_FILE", "MYSQL_TLS_CA_REF",
             "PROFILE_SOURCE_SHA", "PROFILE_RUN_ID", "PROFILE_EXPECTED_TARGET_HASH"}
-    if not isinstance(env, dict) or set(env) not in (keys, keys - {"MYSQL_TLS_MODE", "MYSQL_TLS_CA_FILE", "MYSQL_TLS_CA_REF"}) or any(not isinstance(v, str) or len(v) > 4096 for v in env.values()):
+    allowed = (keys | {F06_RETAINED_KEY},) if f06_catalog else (keys, keys - {"MYSQL_TLS_MODE", "MYSQL_TLS_CA_FILE", "MYSQL_TLS_CA_REF"})
+    if not isinstance(env, dict) or set(env) not in allowed or any(not isinstance(v, str) or len(v) > 4096 for v in env.values()):
         raise ValueError("environment_fields")
-    import re
+    if f06_catalog:
+        retained = env[F06_RETAINED_KEY]
+        if (not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", retained) or retained in {"rm_outbox", "qs_rm_outbox_history"}
+                or env["MYSQL_DATABASE"] != "qs" or env["MYSQL_TLS_MODE"] != "VERIFY_IDENTITY"):
+            raise ValueError("f06_catalog_target")
     if not isinstance(value["package_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["package_sha256"]) or type(value["package_size"]) is not int or not 0 < value["package_size"] <= ARCHIVE_LIMIT:
         raise ValueError("package_binding")
     for key, expression in (("PROFILE_SOURCE_SHA", r"[0-9a-f]{40}"), ("PROFILE_RUN_ID", r"[0-9]{1,20}-[0-9]{1,4}"),
@@ -98,8 +115,8 @@ def validate_envelope(value):
     return env
 
 
-def extract_archive(raw, directory, *, readiness=False, inventory=False, activity=False,ai_activity=False):
-    members = mode_members(readiness=readiness, inventory=inventory,activity=activity,ai_activity=ai_activity)
+def extract_archive(raw, directory, *, readiness=False, inventory=False, activity=False, ai_activity=False, f06_catalog=False):
+    members = mode_members(readiness=readiness, inventory=inventory, activity=activity, ai_activity=ai_activity, f06_catalog=f06_catalog)
     # Do not call tar.extract: only exact, unique plain files can enter this owned directory.
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
         seen, total = set(), 0
@@ -126,8 +143,8 @@ def extract_archive(raw, directory, *, readiness=False, inventory=False, activit
             raise ValueError("package_missing_member")
 
 
-def remove_owned(directory, *, readiness=False, inventory=False,activity=False,ai_activity=False):
-    members = mode_members(readiness=readiness, inventory=inventory,activity=activity,ai_activity=ai_activity)
+def remove_owned(directory, *, readiness=False, inventory=False, activity=False, ai_activity=False, f06_catalog=False):
+    members = mode_members(readiness=readiness, inventory=inventory, activity=activity, ai_activity=ai_activity, f06_catalog=f06_catalog)
     # A symlink created by an unexpected child is unlinked, never traversed.
     for name in (*sorted(members), "profile.env.json"):
         path = directory / name
@@ -145,14 +162,14 @@ def receiver_arch():
     return arch
 
 
-def receive(stream, *, readiness=False, inventory=False,activity=False,ai_activity=False):
-    mode_members(readiness=readiness, inventory=inventory,activity=activity,ai_activity=ai_activity)
+def receive(stream, *, readiness=False, inventory=False, activity=False, ai_activity=False, f06_catalog=False):
+    mode_members(readiness=readiness, inventory=inventory, activity=activity, ai_activity=ai_activity, f06_catalog=f06_catalog)
     arch = receiver_arch()
     line = stream.readline(HEADER_LIMIT + 1)
     if len(line) > HEADER_LIMIT or not line.endswith(b"\n"):
         raise ValueError("envelope_limit")
     envelope = json.loads(line, object_pairs_hook=unique_object)
-    env = validate_envelope(envelope)
+    env = validate_envelope(envelope, f06_catalog=f06_catalog)
     if env.get("MYSQL_TLS_MODE") == "VERIFY_IDENTITY":
         import subprocess
         subprocess.run(["python3", "/opt/infra/scripts/mysql/ca.py", "verify", "--ref", env["MYSQL_TLS_CA_REF"]], check=True, stdout=subprocess.DEVNULL)
@@ -167,7 +184,10 @@ def receive(stream, *, readiness=False, inventory=False,activity=False,ai_activi
     for number in previous:
         signal.signal(number, interrupted)
     try:
-        if ai_activity:
+        if f06_catalog:
+            extract_archive(raw, directory, f06_catalog=True)
+            profile = load_f06_catalog(directory)
+        elif ai_activity:
             extract_archive(raw,directory,ai_activity=True)
             profile=load_ai_activity(directory)
         elif activity:
@@ -195,7 +215,9 @@ def receive(stream, *, readiness=False, inventory=False,activity=False,ai_activi
     finally:
         # No positive output before all task-owned files have been released.
         try:
-            if ai_activity:
+            if f06_catalog:
+                remove_owned(directory, f06_catalog=True)
+            elif ai_activity:
                 remove_owned(directory,ai_activity=True)
             elif activity:
                 remove_owned(directory,activity=True)
@@ -252,7 +274,7 @@ class ProfileStageFailure(Exception):
 
 
 def stage_receipt(profile, env, category):
-    if getattr(profile, "READINESS", False) or getattr(profile, "INVENTORY", False) or getattr(profile,"ACTIVITY",False) or getattr(profile,"AI_ACTIVITY",False):
+    if getattr(profile, "READINESS", False) or getattr(profile, "INVENTORY", False) or getattr(profile,"ACTIVITY",False) or getattr(profile,"AI_ACTIVITY",False) or getattr(profile, "F06_CATALOG", False):
         return profile.stage_failure(env, category)
     value = dict(profile.FAILURE_RECEIPT)
     value["error_category"] = category if category in TRANSPORT_ERRORS else "profile_transport_or_receipt_failed"
@@ -268,12 +290,15 @@ def stage_receipt(profile, env, category):
     return value
 
 
-def dispatch(archive, env, profile, home, *, readiness=False, inventory=False,activity=False,ai_activity=False):
+def dispatch(archive, env, profile, home, *, readiness=False, inventory=False, activity=False, ai_activity=False, f06_catalog=False):
     try:
-        mode_members(readiness=readiness, inventory=inventory,activity=activity,ai_activity=ai_activity)
-        if bool(getattr(profile, "READINESS", False)) != readiness or bool(getattr(profile, "INVENTORY", False)) != inventory or bool(getattr(profile,"ACTIVITY",False))!=activity or bool(getattr(profile,"AI_ACTIVITY",False))!=ai_activity:
+        mode_members(readiness=readiness, inventory=inventory, activity=activity, ai_activity=ai_activity, f06_catalog=f06_catalog)
+        active = (readiness, inventory, activity, ai_activity, f06_catalog)
+        bound = tuple(bool(getattr(profile, key, False)) for key in
+                      ("READINESS", "INVENTORY", "ACTIVITY", "AI_ACTIVITY", "F06_CATALOG"))
+        if active != bound:
             raise ValueError("mode_binding")
-        operations = ("ai-activity-admin",) if ai_activity else ("m5-activity-admin",) if activity else ("retirement-inventory-admin",) if inventory else ("metadata-readiness-admin",) if readiness else ("metadata-visibility-profile", "metadata-visibility-admin-profile")
+        operations = ("f06-catalog-admin",) if f06_catalog else ("ai-activity-admin",) if ai_activity else ("m5-activity-admin",) if activity else ("retirement-inventory-admin",) if inventory else ("metadata-readiness-admin",) if readiness else ("metadata-visibility-profile", "metadata-visibility-admin-profile")
         if env.get("PROFILE_OPERATION") not in operations or env.get("PROFILE_DATABASE") != "mysql" or env.get("PROFILE_ARCHIVE_INPUT", ""):
             raise ValueError("operation_binding")
         private = {key: env.get(key, "") for key in profile.PROFILE_KEYS}
@@ -289,12 +314,12 @@ def dispatch(archive, env, profile, home, *, readiness=False, inventory=False,ac
             raise ValueError("local_package_private")
         raw = path.read_bytes()
         envelope = {"env": private, "package_sha256": env.get("PROFILE_PACKAGE_SHA256", ""), "package_size": len(raw)}
-        validate_envelope(envelope)
+        validate_envelope(envelope, f06_catalog=f06_catalog)
         if hashlib.sha256(raw).hexdigest() != envelope["package_sha256"]:
             raise ValueError("local_package_checksum")
         # Public receiver code only enters argv; package and secrets travel solely over stdin.
         receiver = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
-        command = "sudo -n /usr/bin/python3 -B -c " + shlex.quote("import base64;exec(compile(base64.b64decode('" + receiver + "'),'<metadata-receiver>','exec'))") + (" --receive-ai-activity" if ai_activity else " --receive-activity" if activity else " --receive-inventory" if inventory else " --receive-readiness" if readiness else " --receive")
+        command = "sudo -n /usr/bin/python3 -B -c " + shlex.quote("import base64;exec(compile(base64.b64decode('" + receiver + "'),'<metadata-receiver>','exec'))") + (" --receive-f06-catalog" if f06_catalog else " --receive-ai-activity" if ai_activity else " --receive-activity" if activity else " --receive-inventory" if inventory else " --receive-readiness" if readiness else " --receive")
         payload = json.dumps(envelope, separators=(",", ":"), ensure_ascii=True).encode() + b"\n" + raw
         if len(payload) - len(raw) > HEADER_LIMIT:
             raise ValueError("envelope_limit")
@@ -306,8 +331,11 @@ def dispatch(archive, env, profile, home, *, readiness=False, inventory=False,ac
         raise ProfileStageFailure("profile_trusted_ssh_preflight_failed") from None
     try:
         code, sealed = profile.capture_private([*ssh, command], env=local, payload=payload, timeout=90, limit=262144)
+        binding = (private["PROFILE_SOURCE_SHA"], private["PROFILE_RUN_ID"], private["PROFILE_EXPECTED_TARGET_HASH"])
+        if f06_catalog:
+            binding = (*binding, private[F06_RETAINED_KEY])
         value = profile.safe_receipt(profile.runtime_module(), profile.receipt_transport_module().decode_armored_receipt(sealed.decode()),
-                                     code, private["PROFILE_SOURCE_SHA"], private["PROFILE_RUN_ID"], private["PROFILE_EXPECTED_TARGET_HASH"])
+                                     code, *binding)
         return code, profile.receipt_transport_module().encode_armored_receipt(value, schema=profile.RECEIPT_SCHEMA,
                                                                             secrets=(private["MYSQL_USERNAME"], private["MYSQL_PASSWORD"]))
     except Exception:
@@ -327,20 +355,22 @@ def main():
     mode.add_argument("--activity",action="store_true")
     mode.add_argument("--receive-ai-activity",action="store_true")
     mode.add_argument("--ai-activity",action="store_true")
+    mode.add_argument("--receive-f06-catalog", action="store_true")
+    mode.add_argument("--f06-catalog", action="store_true")
     args = parser.parse_args()
-    if args.receive or args.receive_readiness or args.receive_inventory or args.receive_activity or args.receive_ai_activity:
+    if args.receive or args.receive_readiness or args.receive_inventory or args.receive_activity or args.receive_ai_activity or args.receive_f06_catalog:
         try:
-            code, output = receive(sys.stdin.buffer, readiness=args.receive_readiness, inventory=args.receive_inventory,activity=args.receive_activity,ai_activity=args.receive_ai_activity)
+            code, output = receive(sys.stdin.buffer, readiness=args.receive_readiness, inventory=args.receive_inventory,activity=args.receive_activity,ai_activity=args.receive_ai_activity, f06_catalog=args.receive_f06_catalog)
         except Exception:
             # Public failure is generated by the local caller; no exception/raw child output.
             return 1
     else:
         try:
-            profile = load_ai_activity(Path(__file__).parent) if args.ai_activity else load_activity(Path(__file__).parent) if args.activity else load_inventory(Path(__file__).parent) if args.inventory else load_readiness(Path(__file__).parent) if args.readiness else load_profile(Path(__file__).parent)
+            profile = load_f06_catalog(Path(__file__).parent) if args.f06_catalog else load_ai_activity(Path(__file__).parent) if args.ai_activity else load_activity(Path(__file__).parent) if args.activity else load_inventory(Path(__file__).parent) if args.inventory else load_readiness(Path(__file__).parent) if args.readiness else load_profile(Path(__file__).parent)
         except Exception:
             return 1
         try:
-            code, output = dispatch(args.archive, os.environ, profile, Path.home(), readiness=args.readiness, inventory=args.inventory,activity=args.activity,ai_activity=args.ai_activity)
+            code, output = dispatch(args.archive, os.environ, profile, Path.home(), readiness=args.readiness, inventory=args.inventory,activity=args.activity,ai_activity=args.ai_activity, f06_catalog=args.f06_catalog)
         except Exception as failure:
             try:
                 category = failure.args[0] if isinstance(failure, ProfileStageFailure) and failure.args else "profile_transport_or_receipt_failed"
