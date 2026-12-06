@@ -5,7 +5,7 @@ import urllib.error
 import yaml
 
 qs = Path(os.environ['M1_QS_SOURCE']).resolve()
-qs_sha = '2ef0139f61e51d7baf158b45f0cbdcc8d921a0ff'
+qs_sha = '0f77aa05e1202279dc8d0a00576c112fec222411'
 sql_name = 'qs_runtime_closure_20261110'
 mongo_name = 'qs_m1_test'
 
@@ -31,16 +31,16 @@ def panic_fingerprint(raw):
     }
 
 def shutdown_events(raw):
-    fields = {'API shutdown stage':'stage','Database resource shutdown':'resource'}
     events = []
     for line in raw.splitlines():
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(record,dict) or record.get('message') not in fields:
+        if not isinstance(record, dict) or record.get('event') != 'qs_apiserver_shutdown/v1':
             continue
-        field = fields[record['message']]
+        assert set(record) in ({'event','result','stage'}, {'event','result','resource'})
+        field = 'stage' if 'stage' in record else 'resource'
         key, result = record.get(field), record.get('result')
         assert isinstance(key,str) and re.fullmatch('[A-Za-z0-9_/-]+',key)
         assert result in ('success','failed')
@@ -182,8 +182,9 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             assert c['log']['error-output-paths'] == ['stderr']
             receipt['collection_log_sinks_from_source'] = True
         elif role == 'api':
-            c['log'].update({'format':'json','enable-color':False,'enable-level-output':False,
+            c['log'].update({'level':'warn','format':'json','enable-color':False,'enable-level-output':False,
                              'enable-time-rotation':False,'output-paths':['stdout'],'error-output-paths':['stderr']})
+            receipt['qs_api_fixture_log_level'] = c['log']['level']
             receipt['qs_api_expected_database_resources'] = [
                 'mysql','mongodb','redis/default',
                 *['redis/profile/'+name for name in sorted(c['redis_profiles'])],
@@ -265,6 +266,16 @@ def qs_proof(directory, mysql_port, mongo_port, redis_port, mysql_password, redi
             log_run('qs-manual-build-all',args+['build-all'],checkout,env,timeout=700)
             assert not any((checkout/'tmp/pids'/f'{item[0]}.pid').exists() for item in roles.values())
         receipt['binary_sha256']={role:hashlib.file_digest((checkout/'bin'/item[1]).open('rb'),'sha256').hexdigest() for role,item in roles.items()}
+        sdk_versions = {}
+        for role, (_, binary, _, _) in roles.items():
+            result = run(['go','version','-m',str(checkout/'bin'/binary)], env=fixture_env())
+            sdk, = [
+                parts[2] for line in result.stdout.splitlines()
+                if len(parts := line.split()) >= 3 and parts[:2] == ['dep','github.com/FangcunMount/reliable-messaging']
+            ]
+            assert sdk == 'v0.6.2', (role, sdk)
+            sdk_versions[role] = sdk
+        receipt['qs_sdk_build_versions'] = sdk_versions
         receipt['qs_ready'] = ready = {}
         if startup == 'individual':
             receipt['qs_manual_launch_order'] = []
