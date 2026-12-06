@@ -2,8 +2,8 @@
   "schema_version": 1,
   "checkout_ref": "git:HEAD",
   "source_baseline": {
-    "sha": "28d611379feb896247b6fd9db3c2ab17bba78023",
-    "verified_on": "2026-12-05"
+    "sha": "e080d5e0e0a035f01be48b77b6ccbbf5e12d53a5",
+    "verified_on": "2026-12-06"
   },
   "status_policy": {
     "doc_status": [
