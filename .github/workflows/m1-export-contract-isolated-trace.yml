@@ -1,0 +1,76 @@
+name: M1 isolated image export contract tracing
+
+on:
+  push:
+    branches: [codex/m1-export-contract-trace-20261206]
+    paths: [.github/workflows/m1-export-contract-isolated-trace.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [plain, trace]
+        lane: [1, 2, 3]
+    env:
+      TRACE_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise only the fake-Docker export contract
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          report="$RUNNER_TEMP/export-contract-report"
+          mkdir "$report"
+          {
+            git rev-parse HEAD
+            git hash-object scripts/cd/{test-export-image,export-image,image-metadata}.sh
+            bash --version | head -1
+            mkdir --version | head -1
+            stat -f -c '%T' /tmp
+            printf 'runner image %s\n' "$ImageVersion"
+          } > "$report/environment.txt"
+          cat > "$report/trace-env.sh" <<'TRACE'
+          PS4='+[${EPOCHREALTIME:-$SECONDS} ${BASHPID:-$$}] ${BASH_SOURCE##*/}:${LINENO}: '
+          BASH_XTRACEFD=19
+          set -x
+          TRACE
+          failures=0
+          for repetition in $(seq 1 6); do
+            output="$report/contract-$repetition.log"
+            if [[ "$TRACE_MODE" == trace ]]; then
+              if BASH_ENV="$report/trace-env.sh" bash scripts/cd/test-export-image.sh \
+                19>>"$report/trace-$repetition.log" >"$output" 2>&1; then
+                status=0
+              else
+                status=$?
+              fi
+            elif bash scripts/cd/test-export-image.sh >"$output" 2>&1; then
+              status=0
+            else
+              status=$?
+            fi
+            printf '%s %s\n' "$repetition" "$status" >> "$report/results.txt"
+            if (( status != 0 )); then
+              failures=$((failures + 1))
+            fi
+          done
+          cat "$report/results.txt"
+          test "$failures" -eq 0
+      - name: Preserve isolated attempt logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: export-contract-${{ matrix.mode }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/export-contract-report
+          if-no-files-found: error
+          retention-days: 30
