@@ -3601,10 +3601,13 @@ def priority_infrastructure_doc_contract_issues() -> list[Issue]:
     # Published Go v0.6.1 fixes source48dfcda; downloaded module/runtime files
     # match the tested candidate. Host lease recovery remains QS-owned;
     # candidate and stable native receipts are recorded separately.
+    # Published v0.6.2 (b6de6f18) changes the private RocketMQ driver only in Go.
+    # A broker-confirmed Settings registration can retry the exact pre-dequeue
+    # rejection once. The SDK wire, storage and settlement contracts are unchanged.
     # component-base v0.8.2 adds MySQL TLS only and has no messaging/signaling packages; the old v0.6.11
     # contract is exercised only by independently built historical fixtures.
     if not (
-        re.search(r"^\s*github\.com/FangcunMount/reliable-messaging\s+v0\.6\.1\s*$", go_mod, flags=re.M)
+        re.search(r"^\s*github\.com/FangcunMount/reliable-messaging\s+v0\.6\.2\s*$", go_mod, flags=re.M)
         and re.search(r"^\s*github\.com/FangcunMount/component-base\s+v0\.8\.2\s*$", go_mod, flags=re.M)
     ):
         issues.append(
