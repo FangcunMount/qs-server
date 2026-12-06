@@ -23,11 +23,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: 8dbf52f3f419147cb2882646958a134697a6ce13
       - name: Exercise only the fake-Docker export contract
         shell: bash
         run: |
           set -Eeuo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = 8dbf52f3f419147cb2882646958a134697a6ce13
           umask 077
           report="$RUNNER_TEMP/export-contract-report"
           mkdir "$report"
