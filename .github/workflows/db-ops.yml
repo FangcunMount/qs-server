@@ -18,7 +18,6 @@ on:
           - metadata-visibility-admin-profile
           - metadata-readiness-admin
           - m5-activity-admin
-          - f06-catalog-admin
           - ai-activity-admin
           - retirement-inventory-admin
           - cbpt-audit
@@ -77,10 +76,6 @@ on:
         required: false
         default: false
         type: boolean
-      f06_retained_name:
-        description: 'Reviewed retained table name for the F06 Outbox catalog'
-        required: false
-        type: string
       governance_confirm:
         description: 'Governance write confirmation, or exact reviewed source SHA for bounded metadata/cleanup'
         required: false
@@ -93,11 +88,11 @@ permissions:
   contents: read
 
 # Mutating operations, persistent audits/backups and status scans must exclude
-# app deployment and compatibility retirement. Only the reviewed,
+# app deployment and compatibility retirement. Only the five reviewed,
 # bounded metadata-only operations use the diagnostic group. New/unknown
 # operations default to the production lock; their job must also reject them.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.operation == 'metadata-visibility-profile' || github.event.inputs.operation == 'metadata-visibility-admin-profile' || github.event.inputs.operation == 'metadata-readiness-admin' || github.event.inputs.operation == 'm5-activity-admin' || github.event.inputs.operation == 'f06-catalog-admin' || github.event.inputs.operation == 'ai-activity-admin' || github.event.inputs.operation == 'retirement-inventory-admin' || github.event.inputs.operation == 'inventory') && 'qs-server-db-metadata-visibility-profile' || 'production-deploy' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.operation == 'metadata-visibility-profile' || github.event.inputs.operation == 'metadata-visibility-admin-profile' || github.event.inputs.operation == 'metadata-readiness-admin' || github.event.inputs.operation == 'm5-activity-admin' || github.event.inputs.operation == 'ai-activity-admin' || github.event.inputs.operation == 'retirement-inventory-admin' || github.event.inputs.operation == 'inventory') && 'qs-server-db-metadata-visibility-profile' || 'production-deploy' }}
   cancel-in-progress: false
 
 jobs:
@@ -486,88 +481,6 @@ jobs:
           set -Eeuo pipefail
           [[ "$(git rev-parse HEAD)" == "$PROFILE_SOURCE_SHA" ]] || exit 1
           python3 -B scripts/dbops/mysql-metadata-profile-ssh.py --activity --archive "qs-mysql-m5-activity-${GITHUB_RUN_ID}.tar.gz"
-
-  mysql-f06-catalog-admin:
-    name: Read Only F06 QS Outbox Catalog
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'f06-catalog-admin' && github.event.inputs.database == 'mysql'
-    runs-on:
-      group: qlume
-      labels: [self-hosted, macOS, ARM64, ops]
-    timeout-minutes: 15
-    environment: production
-    steps:
-      - name: Validate exact reviewed revision, retained name and empty archive input
-        env:
-          PROFILE_REVIEW_SOURCE_SHA: ${{ github.event.inputs.governance_confirm }}
-          PROFILE_ARCHIVE_INPUT: ${{ github.event.inputs.backup_name }}
-          PROFILE_F06_RETAINED_NAME: ${{ github.event.inputs.f06_retained_name }}
-        run: |
-          set -Eeuo pipefail
-          [[ "$PROFILE_REVIEW_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$PROFILE_REVIEW_SOURCE_SHA" == "$GITHUB_SHA" ]] || { echo "F06 catalog source revision mismatch" >&2; exit 1; }
-          [[ -z "$PROFILE_ARCHIVE_INPUT" ]] || { echo "F06 catalog does not accept backup input" >&2; exit 1; }
-          [[ "$PROFILE_F06_RETAINED_NAME" =~ ^[a-z][a-z0-9_]{0,63}$ &&
-             "$PROFILE_F06_RETAINED_NAME" != rm_outbox &&
-             "$PROFILE_F06_RETAINED_NAME" != qs_rm_outbox_history ]] || { echo "F06 retained name invalid" >&2; exit 1; }
-
-      - name: Checkout immutable catalog source
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Verify organization public MySQL policy
-        env:
-          MYSQL_HOST: ${{ vars.MYSQL_PUBLIC_HOST }}
-          MYSQL_PORT: ${{ vars.MYSQL_PUBLIC_PORT }}
-          MYSQL_TLS_MODE: ${{ vars.MYSQL_TLS_MODE }}
-          MYSQL_TLS_CA_REF: ${{ vars.MYSQL_TLS_CA_REF }}
-        run: bash scripts/cd/verify-mysql-public-env.sh
-
-      - name: Set up Go for the read-only catalog reader
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Check and package read-only catalog reader
-        id: package
-        run: |
-          set -Eeuo pipefail
-          umask 077
-          GOMAXPROCS=2 go test -p=2 -count=1 ./scripts/oneoff/mysql_metadata_profile
-          python3 -B scripts/dbops/test-mysql-f06-catalog.py
-          python3 -B scripts/dbops/test-mysql-metadata-profile.py
-          python3 -B scripts/dbops/test-mysql-metadata-profile-ssh.py
-          python3 -B scripts/dbops/test-receipt-transport.py
-          profile_package=$(mktemp -d "$RUNNER_TEMP/qs-f06-catalog-package.XXXXXX")
-          trap 'rm -f -- "$profile_package/profile-linux-amd64" "$profile_package/mysql-metadata-profile.py" "$profile_package/mysql-f06-catalog.py" "$profile_package/cbpt-cleanup.py" "$profile_package/receipt-transport.py"; rmdir -- "$profile_package"' EXIT
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o "$profile_package/profile-linux-amd64" ./scripts/oneoff/mysql_metadata_profile
-          cp scripts/dbops/mysql-metadata-profile.py scripts/dbops/mysql-f06-catalog.py scripts/dbops/cbpt-cleanup.py scripts/dbops/receipt-transport.py "$profile_package/"
-          profile_archive="qs-mysql-f06-catalog-${GITHUB_RUN_ID}.tar.gz"
-          tar -czf "$profile_archive" -C "$profile_package" profile-linux-amd64 mysql-metadata-profile.py mysql-f06-catalog.py cbpt-cleanup.py receipt-transport.py
-          echo "sha256=$(shasum -a 256 "$profile_archive" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-
-      - name: Read the fixed F06 catalog over trusted SSH
-        env:
-          PROFILE_OPERATION: ${{ github.event.inputs.operation }}
-          PROFILE_DATABASE: ${{ github.event.inputs.database }}
-          PROFILE_ARCHIVE_INPUT: ${{ github.event.inputs.backup_name }}
-          PROFILE_F06_RETAINED_NAME: ${{ github.event.inputs.f06_retained_name }}
-          PROFILE_SOURCE_SHA: ${{ github.sha }}
-          PROFILE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          PROFILE_PACKAGE_SHA256: ${{ steps.package.outputs.sha256 }}
-          PROFILE_EXPECTED_TARGET_HASH: '8249a6ecd31f7c85b5efccf757138700a0c0eecc8fe792a77153b6dadf524a16'
-          MYSQL_HOST: ${{ vars.MYSQL_PUBLIC_HOST }}
-          MYSQL_TLS_MODE: ${{ vars.MYSQL_TLS_MODE }}
-          MYSQL_TLS_CA_REF: ${{ vars.MYSQL_TLS_CA_REF }}
-          MYSQL_TLS_CA_FILE: /data/infra/ssl/mysql/ca-chain.pem
-          MYSQL_PORT: ${{ vars.MYSQL_PUBLIC_PORT }}
-          MYSQL_USERNAME: ${{ secrets.MYSQL_METADATA_ADMIN_USERNAME }}
-          MYSQL_PASSWORD: ${{ secrets.MYSQL_METADATA_ADMIN_PASSWORD }}
-          MYSQL_DATABASE: ${{ secrets.MYSQL_DATABASE != '' && secrets.MYSQL_DATABASE || secrets.MYSQL_DBNAME }}
-        run: |
-          set -Eeuo pipefail
-          [[ "$(git rev-parse HEAD)" == "$PROFILE_SOURCE_SHA" ]] || exit 1
-          python3 -B scripts/dbops/mysql-metadata-profile-ssh.py --f06-catalog --archive "qs-mysql-f06-catalog-${GITHUB_RUN_ID}.tar.gz"
 
   mysql-ai-activity-admin:
     name: Read Only AI246 Database Activity
