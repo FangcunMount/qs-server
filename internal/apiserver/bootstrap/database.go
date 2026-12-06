@@ -15,6 +15,7 @@ import (
 	"github.com/FangcunMount/component-base/pkg/logger"
 	"github.com/FangcunMount/qs-server/internal/apiserver/config"
 	mongo_interpretation "github.com/FangcunMount/qs-server/internal/apiserver/infra/mongo/interpretation"
+	"github.com/FangcunMount/qs-server/internal/apiserver/shutdownreceipt"
 	qsgormlogger "github.com/FangcunMount/qs-server/internal/pkg/gormlogger"
 	"github.com/FangcunMount/qs-server/internal/pkg/migration"
 	"github.com/FangcunMount/qs-server/internal/pkg/mongoconfig"
@@ -338,11 +339,12 @@ func (dm *DatabaseManager) Close() error {
 
 func closeDatabaseResource(ctx context.Context, resource string, closeResource func() error) error {
 	log := logger.L(ctx)
-	if err := closeResource(); err != nil {
+	err := closeResource()
+	shutdownreceipt.Resource(resource, err)
+	if err != nil {
 		log.Errorw("Database resource shutdown", "resource", resource, "result", "failed", "error", err)
 		return fmt.Errorf("close %s: %w", resource, err)
 	}
-	log.Infow("Database resource shutdown", "resource", resource, "result", "success")
 	return nil
 }
 
