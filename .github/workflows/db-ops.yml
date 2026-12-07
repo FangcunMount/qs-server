@@ -2593,16 +2593,31 @@ jobs:
               event_audit_clause="OR (state = 'published' AND created_at >= STR_TO_DATE('${AUDIT_FROM}', '%Y-%m-%dT%H:%i:%sZ'))"
               hold_audit_clause="OR (status = 'replayed' AND updated_at >= ${audit_from_mysql})"
             fi
-            sudo docker run --rm --network infra-network \
-              -e MYSQL_PWD="$MYSQL_PASSWORD" \
-              --mount "type=bind,source=${MYSQL_TLS_CA_FILE},target=${MYSQL_TLS_CA_FILE},readonly" \
+            mysql_status() {
+              sudo docker run --rm --network infra-network \
+                -e MYSQL_PWD="$MYSQL_PASSWORD" \
+                --mount "type=bind,source=${MYSQL_TLS_CA_FILE},target=${MYSQL_TLS_CA_FILE},readonly" \
                 mysql:8.0 mysql --tls-version=TLSv1.2,TLSv1.3 --ssl-mode="${MYSQL_TLS_MODE}" --ssl-ca="${MYSQL_TLS_CA_FILE}" --protocol=tcp \
                 --host="$MYSQL_HOST" \
                 --port="${MYSQL_PORT:-3306}" \
                 --user="$MYSQL_USERNAME" \
                 --database="$MYSQL_DATABASE" \
-                --batch --raw \
-                --execute="
+                --batch --raw "$@"
+            }
+
+            outbox_source=rm_outbox
+            # A real missing-table response is required before reading the archive.
+            # Directory visibility or access denial cannot establish absence.
+            if original_probe=$(mysql_status --execute='SELECT id FROM rm_outbox LIMIT 0' 2>&1); then
+              :
+            elif [[ "$original_probe" == "ERROR 1146 (42S02)"* ]]; then
+              outbox_source=qs_rm_outbox_history
+            else
+              printf '%s\n' 'MySQL recovery status could not verify access to the original Outbox' >&2
+              exit 1
+            fi
+
+            mysql_status --execute="
                   SELECT VERSION() AS mysql_version;
                   SELECT @@transaction_isolation AS transaction_isolation;
                   SELECT version AS schema_migration_version, dirty AS schema_migration_dirty
@@ -2771,16 +2786,32 @@ jobs:
                    AND actual.table_type = 'BASE TABLE'
                   WHERE actual.table_name IS NULL
                   ORDER BY expected.table_name;
+                  START TRANSACTION READ ONLY;
+                  DO (SELECT id FROM ${outbox_source} LIMIT 0);
+                  SET @qs_outbox_layout_ok = (
+                    SELECT CASE '${outbox_source}'
+                      WHEN 'rm_outbox' THEN
+                        COUNT(CASE WHEN BINARY table_name = 'rm_outbox' AND table_type = 'BASE TABLE' THEN 1 END) = 1
+                      ELSE
+                        COUNT(CASE WHEN BINARY table_name = 'rm_outbox' THEN 1 END) = 0
+                        AND COUNT(CASE WHEN BINARY table_name = 'qs_f06_retained_outbox' AND table_type = 'BASE TABLE' THEN 1 END) = 1
+                        AND COUNT(CASE WHEN BINARY table_name = 'qs_rm_outbox_history' AND table_type = 'VIEW' THEN 1 END) = 1
+                    END
+                    FROM information_schema.tables WHERE table_schema = DATABASE()
+                      AND BINARY table_name IN ('rm_outbox', 'qs_f06_retained_outbox', 'qs_rm_outbox_history')
+                  );
+                  /* Abort the batch on a changed or partial layout before emitting Outbox results. */
+                  DO JSON_EXTRACT(IF(@qs_outbox_layout_ok, 'null', 'invalid QS Outbox layout'), '$');
                   SELECT CAST(producer AS CHAR) AS producer, CAST(destination AS CHAR) AS destination,
                          CAST(event_type AS CHAR) AS event_type, state,
                          COUNT(*) AS records, MIN(created_at) AS oldest_created_at,
                          MAX(updated_at) AS latest_updated_at, MAX(attempt_count) AS max_attempt_count
-                  FROM rm_outbox
+                  FROM ${outbox_source}
                   WHERE state <> 'published' ${event_audit_clause}
                   GROUP BY producer, destination, event_type, state
                   ORDER BY producer, destination, event_type, state;
                   SELECT DISTINCT CAST(event_type AS CHAR) AS unexpected_active_event_type
-                  FROM rm_outbox
+                  FROM ${outbox_source}
                   WHERE (state <> 'published' ${event_audit_clause})
                     AND event_type NOT IN (
                       'evaluation.requested',
@@ -2788,7 +2819,8 @@ jobs:
                       'evaluation.outcome.committed',
                       'evaluation.failed'
                     )
-                  ORDER BY event_type;
+                  ORDER BY unexpected_active_event_type;
+                  COMMIT;
                   SELECT status, COALESCE(retry_disposition, '') AS retry_disposition,
                          COUNT(*) AS records, MIN(blocked_at) AS oldest_blocked_at,
                          MAX(updated_at) AS latest_updated_at,
