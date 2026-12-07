@@ -65,15 +65,25 @@ const after = readOutboxReport(fixture, new Date("2026-01-01T00:00:00Z"))
 assert.equal(after.source_collection, history)
 assert.equal(EJSON.stringify(before.rows), EJSON.stringify(after.rows))
 assert.equal(JSON.stringify(before.unexpected_active_event_types), JSON.stringify(after.unexpected_active_event_types))
-assert.equal(fixture.createCollection(original).ok, 1)
-assert.throws(() => readOutboxReport(fixture), /exactly one physical source/)
-assert.equal(fixture.getCollection(original).drop(), true)
-assert.equal(fixture.getCollection(history).drop(), true)
-assert.throws(() => readOutboxReport(fixture), /exactly one physical source/)
-assert.equal(fixture.createCollection("fixture_source").ok, 1)
-assert.equal(fixture.createView(original, "fixture_source", []).ok, 1)
-assert.throws(() => readOutboxReport(fixture), /not a physical collection/)
-assert.equal(fixture.dropDatabase().ok, 1)
+console.log("MongoDB Status native Outbox: original and archive match")
+function expectRefused(pattern) {
+  let error
+  try {
+    readOutboxReport(fixture)
+  } catch (caught) {
+    error = caught
+  }
+  assert.match(error?.message ?? "", pattern)
+}
+assert.equal(fixture.runCommand({create: original}).ok, 1)
+expectRefused(/exactly one physical source/)
+assert.equal(fixture.runCommand({drop: original}).ok, 1)
+assert.equal(fixture.runCommand({drop: history}).ok, 1)
+expectRefused(/exactly one physical source/)
+assert.equal(fixture.runCommand({create: "fixture_source"}).ok, 1)
+assert.equal(fixture.runCommand({create: original, viewOn: "fixture_source", pipeline: []}).ok, 1)
+expectRefused(/not a physical collection/)
+assert.equal(fixture.runCommand({dropDatabase: 1}).ok, 1)
 console.log("MongoDB Status native Outbox: original, archive, both, absent, view")
 """
     subprocess.run(
