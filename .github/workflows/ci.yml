@@ -189,6 +189,7 @@ jobs:
           set -Eeuo pipefail
           export MYSQL_DATABASE="qs_profile_owned_${GITHUB_RUN_ID}"
           [[ "$MYSQL_DATABASE" =~ ^qs_profile_owned_[a-z0-9]{8,24}$ && "$MYSQL_PORT" != 3306 ]] || exit 1
+          python3 -B scripts/dbops/test-mysql-status-outbox-native.py --container "$MYSQL_CONTAINER"
           docker exec --env MYSQL_PWD="$MYSQL_PASSWORD" "$MYSQL_CONTAINER" mysql -uroot -e \
             "CREATE DATABASE $MYSQL_DATABASE; SET GLOBAL partial_revokes=ON; UPDATE performance_schema.setup_instruments SET ENABLED='YES', TIMED='YES' WHERE NAME='wait/lock/metadata/sql/mdl';"
           QS_METADATA_PROFILE_NATIVE_UUID="$(docker exec --env MYSQL_PWD="$MYSQL_PASSWORD" "$MYSQL_CONTAINER" mysql -uroot -N -e 'SELECT @@server_uuid')"
