@@ -1039,7 +1039,22 @@ jobs:
             printjson(targetDB.getCollection("schema_migrations").findOne({}, {_id: 0, version: 1, dirty: 1}))
             print("Collections:")
             printjson(collectionNames)
-            const mongoOutbox = targetDB.getCollection("rm_outbox")
+            function readMongoOutboxSource() {
+              const names = ["rm_outbox", "qs_rm_outbox_history"]
+              const matches = targetDB.getCollectionInfos({name: {$in: names}})
+              if (matches.length !== 1) {
+                throw new Error("Mongo Outbox status requires exactly one physical source")
+              }
+              const source = matches[0]
+              const uuid = source.info?.uuid && EJSON.serialize(source.info.uuid, {relaxed: false}).$binary
+              if (!names.includes(source.name) || source.type !== "collection" ||
+                  uuid?.subType !== "04" || !/^[A-Za-z0-9+/]{22}==$/.test(uuid.base64)) {
+                throw new Error("Mongo Outbox status source is not a physical collection with a valid UUID")
+              }
+              return {name: source.name, uuid: uuid.base64}
+            }
+            const mongoOutboxSource = readMongoOutboxSource()
+            const mongoOutbox = targetDB.getCollection(mongoOutboxSource.name)
             const mongoOutboxFilter = auditFrom
               ? {$or: [
                   {state: {$ne: "published"}},
@@ -1063,13 +1078,19 @@ jobs:
               "interpretation.report.failed",
               "interpretation.retry.requested"
             ]
+            const unexpectedActiveTypes = mongoOutbox.distinct("event_type", {
+              $and: [mongoOutboxFilter, {event_type: {$nin: mongoOutboxKnownTypes}}]
+            }).sort()
+            const mongoOutboxAfter = readMongoOutboxSource()
+            if (mongoOutboxAfter.name !== mongoOutboxSource.name || mongoOutboxAfter.uuid !== mongoOutboxSource.uuid) {
+              throw new Error("Mongo Outbox status source changed during the read")
+            }
             print("Standard Mongo Outbox active/recent transport state (not business acceptance):")
             printjson({
               audit_from: auditFrom,
+              source_collection: mongoOutboxSource.name,
               rows: mongoOutboxRows,
-              unexpected_active_event_types: mongoOutbox.distinct("event_type", {
-                $and: [mongoOutboxFilter, {event_type: {$nin: mongoOutboxKnownTypes}}]
-              }).sort(),
+              unexpected_active_event_types: unexpectedActiveTypes,
               // SDK scope is not the legacy org_id field. Business identity
               // correctness belongs to the indexed standard audit reader.
             })

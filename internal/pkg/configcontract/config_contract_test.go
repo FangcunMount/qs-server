@@ -752,7 +752,9 @@ func TestDBOpsInventoriesEventDeliveryAndRecoveryState(t *testing.T) {
 	for _, required := range []string{
 		"Standard Mongo Outbox active/recent transport state",
 		"unexpected_active_event_types",
-		`getCollection("rm_outbox")`,
+		`["rm_outbox", "qs_rm_outbox_history"]`,
+		`targetDB.getCollection(mongoOutboxSource.name)`,
+		`mongoOutboxAfter.uuid !== mongoOutboxSource.uuid`,
 		"FROM rm_outbox",
 		"unexpected_active_event_type",
 		"FROM retry_event_hold",

@@ -251,6 +251,7 @@ jobs:
         run: |
           python3 -B scripts/testing/test-m4-metadata-readiness-native-proof.py
           python3 -B scripts/dbops/test-mongodb-metadata-profile.py
+          python3 -B scripts/dbops/test-mongodb-status-outbox.py
           python3 -B scripts/dbops/test-receipt-transport.py
       - name: Verify an owned authenticated MongoDB 7.0.31 replica set
         run: |
@@ -354,6 +355,7 @@ jobs:
             export QS_MONGO_METADATA_NATIVE_PASSWORD=m4-owned-mongo-fixture
           }
           start_owned_fixture m
+          python3 -B scripts/dbops/test-mongodb-status-outbox.py --container "$fixture_cid" --owner "$fixture_owner"
           make test-metadata-readiness-mongodb-native
           cleanup_owned_fixture
 
