@@ -223,7 +223,9 @@ jobs:
           command_timeout: 15s
           script: 'echo "✅ SSH to ServerA ($(hostname)) OK"'
 
+      # Keep the existing probe until the fingerprint probe is explicitly enabled.
       - name: SSH reachability to ServerB
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED != 'true'
         env:
           RUNNER_SSH_KEY: ${{ secrets.SVRB_SSH_KEY || secrets.SVRA_SSH_KEY }}
           RUNNER_SSH_HOST: ${{ vars.SVRB_HOST }}
@@ -246,6 +248,33 @@ jobs:
             } >> ~/.ssh/config
           fi
           ssh serverb 'echo "✅ SSH to ServerB ($(hostname)) OK"'
+
+      - name: Validate ServerB SSH configuration
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED == 'true'
+        env:
+          RUNNER_SSH_HOST: ${{ vars.SVRB_HOST }}
+          RUNNER_SSH_USER: ${{ vars.SVRB_USERNAME || vars.SVRA_USERNAME }}
+          RUNNER_SSH_KEY: ${{ secrets.SVRB_SSH_KEY || secrets.SVRA_SSH_KEY }}
+          RUNNER_SSH_FINGERPRINT: ${{ vars.SVRB_SSH_FINGERPRINT }}
+        run: |
+          set -Eeuo pipefail
+          : "${RUNNER_SSH_HOST:?SVRB_HOST is empty}"
+          : "${RUNNER_SSH_USER:?ServerB SSH username is empty}"
+          : "${RUNNER_SSH_KEY:?ServerB SSH key is empty}"
+          : "${RUNNER_SSH_FINGERPRINT:?SVRB_SSH_FINGERPRINT is empty}"
+
+      - name: Fingerprint-verified SSH reachability to ServerB
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED == 'true'
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ vars.SVRB_HOST }}
+          username: ${{ vars.SVRB_USERNAME || vars.SVRA_USERNAME }}
+          key: ${{ secrets.SVRB_SSH_KEY || secrets.SVRA_SSH_KEY }}
+          port: ${{ vars.SVRB_SSH_PORT || vars.SVRA_SSH_PORT || 22 }}
+          fingerprint: ${{ vars.SVRB_SSH_FINGERPRINT }}
+          timeout: 10s
+          command_timeout: 15s
+          script: 'echo "✅ SSH to ServerB ($(hostname)) OK"'
 
       - name: Worker containers on ServerD
         run: |

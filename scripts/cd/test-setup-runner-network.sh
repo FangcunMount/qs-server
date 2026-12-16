@@ -58,3 +58,21 @@ if grep -Fq 'raw.githubusercontent.com' "$PING_WORKFLOW"; then
   echo "Ping Runner must not depend on raw.githubusercontent.com" >&2
   exit 1
 fi
+
+# Both schedule and manual dispatch must select exactly one ServerB probe.
+python3 - "$PING_WORKFLOW" <<'PY'
+from pathlib import Path
+import sys
+
+steps = Path(sys.argv[1]).read_text().split("      - name: ")[1:]
+guards = [(step.splitlines()[0], step.splitlines()[1].strip())
+          for step in steps if "ServerB" in step.splitlines()[0]]
+flag = "vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED"
+expected = [
+    ("SSH reachability to ServerB", f"if: {flag} != 'true'"),
+    ("Validate ServerB SSH configuration", f"if: {flag} == 'true'"),
+    ("Fingerprint-verified SSH reachability to ServerB", f"if: {flag} == 'true'"),
+]
+if guards != expected:
+    raise SystemExit(f"Unexpected ServerB probe gates: {guards}")
+PY
