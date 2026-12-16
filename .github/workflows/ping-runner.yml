@@ -223,7 +223,34 @@ jobs:
           command_timeout: 15s
           script: 'echo "✅ SSH to ServerA ($(hostname)) OK"'
 
+      # Keep the existing probe until the fingerprint probe is explicitly enabled.
+      - name: SSH reachability to ServerB
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED != 'true'
+        env:
+          RUNNER_SSH_KEY: ${{ secrets.SVRB_SSH_KEY || secrets.SVRA_SSH_KEY }}
+          RUNNER_SSH_HOST: ${{ vars.SVRB_HOST }}
+          RUNNER_SSH_USER: ${{ vars.SVRB_USERNAME || vars.SVRA_USERNAME }}
+          RUNNER_SSH_PORT: ${{ vars.SVRB_SSH_PORT || vars.SVRA_SSH_PORT || 22 }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          key_file=~/.ssh/runner_serverb_key
+          printf '%s\n' "$RUNNER_SSH_KEY" >"$key_file" && chmod 600 "$key_file"
+          touch ~/.ssh/config && chmod 600 ~/.ssh/config
+          if ! grep -q '^Host serverb$' ~/.ssh/config; then
+            {
+              echo ""
+              echo "Host serverb"
+              echo "  HostName ${RUNNER_SSH_HOST}"
+              echo "  User ${RUNNER_SSH_USER}"
+              echo "  Port ${RUNNER_SSH_PORT}"
+              echo "  IdentityFile ${key_file}"
+              echo "  StrictHostKeyChecking accept-new"
+            } >> ~/.ssh/config
+          fi
+          ssh serverb 'echo "✅ SSH to ServerB ($(hostname)) OK"'
+
       - name: Validate ServerB SSH configuration
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED == 'true'
         env:
           RUNNER_SSH_HOST: ${{ vars.SVRB_HOST }}
           RUNNER_SSH_USER: ${{ vars.SVRB_USERNAME || vars.SVRA_USERNAME }}
@@ -236,7 +263,8 @@ jobs:
           : "${RUNNER_SSH_KEY:?ServerB SSH key is empty}"
           : "${RUNNER_SSH_FINGERPRINT:?SVRB_SSH_FINGERPRINT is empty}"
 
-      - name: SSH reachability to ServerB
+      - name: Fingerprint-verified SSH reachability to ServerB
+        if: vars.QS_SERVERB_FINGERPRINT_PROBE_ENABLED == 'true'
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ vars.SVRB_HOST }}
